@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Kobzar
+Name[uk]=Кобзар
+GenericName=Music Player
+GenericName[uk]=Музичний плеєр
+Comment=Ukrainian music player
+Comment[uk]=Український музичний плеєр
+Exec=/usr/bin/kobzar
+TryExec=/usr/bin/kobzar
+Icon=kobzar
+Terminal=false
+StartupNotify=true
+StartupWMClass=ua.kobzar.player.kobzar
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/wav;audio/ogg;audio/flac;audio/mp4;
+Keywords=music;player;audio;ukrainian;kobzar;bandura;
+Keywords[uk]=музика;плеєр;аудіо;українська;кобзар;бандура;сопілка;

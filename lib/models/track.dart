@@ -1,14 +1,79 @@
+import 'dart:typed_data';
+
+import '../audio/lrc_parser.dart';
+
+export '../audio/lrc_parser.dart' show LyricLine, LyricsSource;
+
+/// Стилі процедурних обкладинок для локальних треків без вбудованого art.
+enum CoverArtStyle {
+  vyshyvanka('vyshyvanka', 'Вишиванка'),
+  carpathians('carpathians', 'Карпати'),
+  steppe('steppe', 'Степ'),
+  nightWave('nightWave', 'Нічна хвиля');
+
+  const CoverArtStyle(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static CoverArtStyle fromId(String? value) {
+    for (final style in values) {
+      if (style.id == value) return style;
+    }
+    return CoverArtStyle.vyshyvanka;
+  }
+
+  CoverArtStyle next() => values[(index + 1) % values.length];
+}
+
 /// Доступні тембри pure-Dart DSP-синтезатора.
 enum TimbreType {
-  bandura('bandura', 'Бандура', 'Щипкові обертони і теплий дерев’яний резонанс'),
-  sopilka('sopilka', 'Сопілка', 'Співочий дерев’яний тон із легким диханням'),
-  piano('piano', 'Фортепіано', 'Ясний удар молоточка та глибокий сустейн');
+  bandura(
+    'bandura',
+    'Бандура',
+    'Щипкові обертони і теплий дерев’яний резонанс',
+    attackLevel: 0.92,
+    brightnessLevel: 0.72,
+    sustainLevel: 0.56,
+  ),
+  sopilka(
+    'sopilka',
+    'Сопілка',
+    'Співочий дерев’яний тон із легким диханням',
+    attackLevel: 0.34,
+    brightnessLevel: 0.48,
+    sustainLevel: 0.94,
+  ),
+  piano(
+    'piano',
+    'Фортепіано',
+    'Ясний удар молоточка та глибокий сустейн',
+    attackLevel: 0.96,
+    brightnessLevel: 0.88,
+    sustainLevel: 0.78,
+  );
 
-  const TimbreType(this.id, this.label, this.description);
+  const TimbreType(
+    this.id,
+    this.label,
+    this.description, {
+    required this.attackLevel,
+    required this.brightnessLevel,
+    required this.sustainLevel,
+  });
 
   final String id;
   final String label;
   final String description;
+
+  /// Нормалізована шкала атаки (0..1) для картки тембру.
+  final double attackLevel;
+
+  /// Нормалізована шкала яскравості обертонів (0..1) для картки тембру.
+  final double brightnessLevel;
+
+  /// Нормалізована шкала сустейну (0..1) для картки тембру.
+  final double sustainLevel;
 
   static TimbreType fromId(String? value) {
     for (final timbre in values) {
@@ -110,7 +175,7 @@ const List<EqPreset> kEqPresets = <EqPreset>[
   ),
 ];
 
-/// Параметри 3-смугового biquad EQ (120 Гц, 1 кГц, 6 кГц) та реверберації.
+/// Параметри 3-смугового biquad EQ (120 Гц, 1 кГц, 6 кГц), обходу A/B та реверберації.
 class EqSettings {
   const EqSettings({
     this.lowDb = 0.0,
@@ -118,6 +183,7 @@ class EqSettings {
     this.highDb = 0.0,
     this.reverbMix = 0.25,
     this.presetId = 'flat',
+    this.bypassEq = false,
   });
 
   final double lowDb;
@@ -126,12 +192,19 @@ class EqSettings {
   final double reverbMix;
   final String presetId;
 
+  /// Режим A/B порівняння: коли `true`, EQ тимчасово вимикається без втрати значень.
+  final bool bypassEq;
+
   bool get isFlat =>
       lowDb.abs() < 0.05 && midDb.abs() < 0.05 && highDb.abs() < 0.05;
 
+  double get effectiveLowDb => bypassEq ? 0.0 : lowDb;
+  double get effectiveMidDb => bypassEq ? 0.0 : midDb;
+  double get effectiveHighDb => bypassEq ? 0.0 : highDb;
+
   String get cacheKey =>
-      '${lowDb.toStringAsFixed(1)}_${midDb.toStringAsFixed(1)}_'
-      '${highDb.toStringAsFixed(1)}_${reverbMix.toStringAsFixed(2)}';
+      '${effectiveLowDb.toStringAsFixed(1)}_${effectiveMidDb.toStringAsFixed(1)}_'
+      '${effectiveHighDb.toStringAsFixed(1)}_${reverbMix.toStringAsFixed(2)}';
 
   static double _finiteClamp(
     double value,
@@ -149,6 +222,7 @@ class EqSettings {
     double? highDb,
     double? reverbMix,
     String? presetId,
+    bool? bypassEq,
   }) {
     final nextLow = _finiteClamp(lowDb ?? this.lowDb, -12.0, 12.0);
     final nextMid = _finiteClamp(midDb ?? this.midDb, -12.0, 12.0);
@@ -166,6 +240,7 @@ class EqSettings {
       highDb: nextHigh,
       reverbMix: nextReverb,
       presetId: resolvedPreset,
+      bypassEq: bypassEq ?? this.bypassEq,
     );
   }
 
@@ -176,6 +251,7 @@ class EqSettings {
       highDb: preset.highDb,
       reverbMix: reverbMix,
       presetId: preset.id,
+      bypassEq: bypassEq,
     );
   }
 
@@ -198,10 +274,12 @@ class EqSettings {
           midDb == other.midDb &&
           highDb == other.highDb &&
           reverbMix == other.reverbMix &&
-          presetId == other.presetId;
+          presetId == other.presetId &&
+          bypassEq == other.bypassEq;
 
   @override
-  int get hashCode => Object.hash(lowDb, midDb, highDb, reverbMix, presetId);
+  int get hashCode =>
+      Object.hash(lowDb, midDb, highDb, reverbMix, presetId, bypassEq);
 }
 
 /// Модель композиції (вбудованої української мелодії або локального файлу).
@@ -215,12 +293,18 @@ class KobzarTrack {
     required this.isBuiltin,
     required this.formatLabel,
     this.coverAsset,
+    this.customCoverPath,
+    this.embeddedArtwork,
+    this.coverSeed = 0,
+    this.coverStyle,
     this.filePath,
     this.melodyId,
     this.bpm,
     this.timeSignature,
     this.musicalKey,
     this.lyrics = const <String>[],
+    this.syncedLyrics = const <LyricLine>[],
+    this.lyricsSource = LyricsSource.none,
     this.description,
   });
 
@@ -232,13 +316,27 @@ class KobzarTrack {
   final bool isBuiltin;
   final String formatLabel;
   final String? coverAsset;
+  final String? customCoverPath;
+  final Uint8List? embeddedArtwork;
+  final int coverSeed;
+  final CoverArtStyle? coverStyle;
   final String? filePath;
   final String? melodyId;
   final int? bpm;
   final String? timeSignature;
   final String? musicalKey;
   final List<String> lyrics;
+  final List<LyricLine> syncedLyrics;
+  final LyricsSource lyricsSource;
   final String? description;
+
+  /// Чи є синхронізовані мітки часу для тексту цього треку.
+  bool get hasSyncedLyrics => syncedLyrics.isNotEmpty;
+
+  /// Чи є хоч якийсь текст (синхронізований або звичайний).
+  bool get hasAnyLyrics =>
+      syncedLyrics.any((l) => !l.isBlank) ||
+      lyrics.any((l) => l.trim().isNotEmpty);
 
   /// Форматує тривалість у вигляд `MM:SS`.
   static String formatDuration(Duration duration) {
@@ -250,7 +348,19 @@ class KobzarTrack {
     return '$mm:$ss';
   }
 
-  KobzarTrack copyWith({Duration? duration}) {
+  KobzarTrack copyWith({
+    Duration? duration,
+    String? customCoverPath,
+    bool clearCustomCover = false,
+    Uint8List? embeddedArtwork,
+    bool clearEmbeddedArtwork = false,
+    int? coverSeed,
+    CoverArtStyle? coverStyle,
+    bool clearCoverStyle = false,
+    List<String>? lyrics,
+    List<LyricLine>? syncedLyrics,
+    LyricsSource? lyricsSource,
+  }) {
     return KobzarTrack(
       id: id,
       title: title,
@@ -260,12 +370,21 @@ class KobzarTrack {
       isBuiltin: isBuiltin,
       formatLabel: formatLabel,
       coverAsset: coverAsset,
+      customCoverPath:
+          clearCustomCover ? null : (customCoverPath ?? this.customCoverPath),
+      embeddedArtwork: clearEmbeddedArtwork
+          ? null
+          : (embeddedArtwork ?? this.embeddedArtwork),
+      coverSeed: coverSeed ?? this.coverSeed,
+      coverStyle: clearCoverStyle ? null : (coverStyle ?? this.coverStyle),
       filePath: filePath,
       melodyId: melodyId,
       bpm: bpm,
       timeSignature: timeSignature,
       musicalKey: musicalKey,
-      lyrics: lyrics,
+      lyrics: lyrics ?? this.lyrics,
+      syncedLyrics: syncedLyrics ?? this.syncedLyrics,
+      lyricsSource: lyricsSource ?? this.lyricsSource,
       description: description,
     );
   }

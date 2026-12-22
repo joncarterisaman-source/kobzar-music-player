@@ -2,10 +2,10 @@
 ; Збірка на Windows (після `flutter build windows --release`):
 ;   iscc packaging\kobzar.iss
 ;
-; Результат: dist\Kobzar-Setup-1.0.0.exe
+; Результат: dist\Kobzar-Setup-1.1.0.exe
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 
 #ifndef MyAppBuildDir

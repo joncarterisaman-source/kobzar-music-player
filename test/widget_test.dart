@@ -63,17 +63,25 @@ void main() {
       await tester.tap(find.text('Показати всі'));
       await tester.pumpAndSettle();
 
-      // Вкладка «Текст пісні»
+      // Вкладка «Текст пісні»: джерело + кнопки пошуку та імпорту .LRC
       await tester.tap(find.text('Текст пісні'));
       await tester.pumpAndSettle();
       expect(find.textContaining('щедрівочка'), findsWidgets);
+      expect(find.text('Вбудований'), findsOneWidget);
+      expect(find.text('Знайти текст'), findsOneWidget);
+      expect(find.text('Імпорт .LRC'), findsOneWidget);
+      expect(tester.takeException(), isNull);
 
-      // Вкладка «Звук і EQ»: 3 тембри, 3 смуги, 5 пресетів, реверберація
+      // Вкладка «Звук і EQ»: картки тембрів, крива АЧХ, A/B байпас, телеметрія
       await tester.tap(find.text('Звук і EQ'));
       await tester.pumpAndSettle();
       expect(find.text('Тембр інструмента'), findsOneWidget);
+      expect(find.text('Бандура'), findsWidgets);
       expect(find.text('Сопілка'), findsOneWidget);
       expect(find.text('Фортепіано'), findsOneWidget);
+      expect(find.text('Послухати'), findsNWidgets(3));
+      expect(find.text('Обхід EQ (A/B)'), findsOneWidget);
+      expect(find.text('Телеметрія / Калібрування'), findsOneWidget);
       expect(find.text('120 Гц'), findsOneWidget);
       expect(find.text('1 кГц'), findsOneWidget);
       expect(find.text('6 кГц'), findsOneWidget);
@@ -83,7 +91,23 @@ void main() {
       expect(find.text('Вокал'), findsOneWidget);
       expect(find.text('Акустика'), findsOneWidget);
 
+      // Перемикаємо тембр і перевіряємо індикатор «Тембр змінено: X → Y»
+      await tester.ensureVisible(find.text('Сопілка'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Сопілка'));
+      await tester.pumpAndSettle();
+      expect(find.text('Тембр змінено: Бандура → Сопілка'), findsOneWidget);
+
+      // Перемикаємо A/B байпас EQ
+      await tester.ensureVisible(find.text('Обхід EQ (A/B)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Обхід EQ (A/B)'));
+      await tester.pumpAndSettle();
+      expect(controller.eq.bypassEq, isTrue);
+
       // Перемикаємо пресет і перевіряємо оновлення EQ
+      await tester.ensureVisible(find.text('Глибокий бас'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Глибокий бас'));
       await tester.pumpAndSettle();
       expect(controller.eq.lowDb, 7.0);
@@ -92,7 +116,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Desktop 960x680: без RenderFlex overflow', (
+    testWidgets('Desktop 960x680: без RenderFlex overflow (у т.ч. Текст і Звук)', (
       WidgetTester tester,
     ) async {
       await _setSurfaceSize(tester, const Size(960, 680));
@@ -102,6 +126,32 @@ void main() {
       await tester.pumpWidget(
         KobzarApp(controller: controller, autoInit: false),
       );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Текст пісні'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Звук і EQ'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Desktop 960x680 при TextScaler 2.0x: усі вкладки без overflow', (
+      WidgetTester tester,
+    ) async {
+      await _setSurfaceSize(tester, const Size(960, 680), textScale: 2.0);
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KobzarApp(controller: controller, autoInit: false),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Текст пісні'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
@@ -130,11 +180,14 @@ void main() {
 
       await tester.tap(find.text('Текст'));
       await tester.pumpAndSettle();
+      expect(find.text('Знайти текст'), findsOneWidget);
+      expect(find.text('Імпорт .LRC'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.text('Звук'));
       await tester.pumpAndSettle();
       expect(find.text('Баси · 120 Гц'), findsOneWidget);
+      expect(find.text('Обхід EQ (A/B)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

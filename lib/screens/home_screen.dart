@@ -4,9 +4,12 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
+import '../audio/lyrics_service.dart';
 import '../audio/player_controller.dart';
 import '../models/track.dart';
 import '../theme/kobzar_theme.dart';
+import '../widgets/eq_curve_painter.dart';
+import '../widgets/procedural_cover.dart';
 import '../widgets/track_row.dart';
 import '../widgets/visualizer.dart';
 
@@ -24,7 +27,12 @@ class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   final FocusNode _rootFocusNode = FocusNode();
+  final ScrollController _lyricsScrollController = ScrollController();
   Timer? _searchDebounce;
+
+  String? _lastScrolledTrackId;
+  int _lastScrolledLyricIndex = -1;
+  final Map<int, GlobalKey> _lyricLineKeys = <int, GlobalKey>{};
 
   /// Індекс правої вкладки на Desktop (0: Плейлист, 1: Текст пісні, 2: Звук і EQ).
   int _desktopTab = 0;
@@ -56,7 +64,49 @@ class _HomeScreenState extends State<HomeScreen> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     _rootFocusNode.dispose();
+    _lyricsScrollController.dispose();
     super.dispose();
+  }
+
+  void _maybeAutoScrollLyrics(String trackId, int activeIdx) {
+    if (trackId == _lastScrolledTrackId && activeIdx == _lastScrolledLyricIndex) {
+      return;
+    }
+    final trackChanged = trackId != _lastScrolledTrackId;
+    _lastScrolledTrackId = trackId;
+    _lastScrolledLyricIndex = activeIdx;
+    if (trackChanged) {
+      _lyricLineKeys.clear();
+    }
+    if (activeIdx < 0) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final key = _lyricLineKeys[activeIdx];
+      final ctx = key?.currentContext;
+      if (ctx == null || !_lyricsScrollController.hasClients) return;
+      final disableAnim = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.35,
+        duration: disableAnim ? Duration.zero : const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  Future<void> _showLyricsSearchDialog(BuildContext context) async {
+    final track = _c.currentTrack;
+    final initialQuery = track.isBuiltin
+        ? track.title
+        : '${track.title} ${track.artist == 'Локальний файл' ? '' : track.artist}'.trim();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => _LyricsSearchDialog(
+        controller: _c,
+        initialQuery: initialQuery,
+      ),
+    );
   }
 
   void _onSearchChanged(String value) {
@@ -505,6 +555,9 @@ class _HomeScreenState extends State<HomeScreen> {
             size: coverSize,
             borderRadius: 16,
             isPlaying: _c.isPlaying,
+            onPickCover: () => _c.pickCustomCoverForTrack(_c.currentTrack.id),
+            onCycleCover: () => _c.cycleProceduralCover(_c.currentTrack.id),
+            onResetCover: () => _c.resetTrackCover(_c.currentTrack.id),
           ),
         ),
         SizedBox(height: vGap),
@@ -681,6 +734,9 @@ class _HomeScreenState extends State<HomeScreen> {
               size: coverSize,
               borderRadius: 20,
               isPlaying: _c.isPlaying,
+              onPickCover: () => _c.pickCustomCoverForTrack(_c.currentTrack.id),
+              onCycleCover: () => _c.cycleProceduralCover(_c.currentTrack.id),
+              onResetCover: () => _c.resetTrackCover(_c.currentTrack.id),
             ),
           ),
           const SizedBox(height: 14),
@@ -1360,31 +1416,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 child: Row(
                   children: <Widget>[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: track.coverAsset != null
-                            ? Image.asset(
-                                track.coverAsset!,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => Container(
-                                  color: colors.bgSurface,
-                                  child: Icon(
-                                    Icons.music_note_rounded,
-                                    color: colors.textMuted,
-                                  ),
-                                ),
-                              )
-                            : Container(
-                                color: colors.bgSurface,
-                                child: Icon(
-                                  Icons.music_note_rounded,
-                                  color: colors.textMuted,
-                                ),
-                              ),
-                      ),
+                    KobzarCoverArt(
+                      track: track,
+                      size: 44,
+                      borderRadius: 8,
+                      showBorder: true,
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1605,6 +1641,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               await _c.exportCurrentTrackWav();
                             }
                           : null,
+                      onPickCover: () => _c.pickCustomCoverForTrack(track.id),
+                      onCycleCover: () => _c.cycleProceduralCover(track.id),
+                      onResetCover: () => _c.resetTrackCover(track.id),
                     );
                   },
                 ),
@@ -1695,184 +1734,385 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildLyricsTab(BuildContext context, {required bool isMobile}) {
     final colors = context.kobzarColors;
     final track = _c.currentTrack;
-    final lines = track.lyrics;
+    final hasSynced = track.hasSyncedLyrics;
     final activeIdx = _c.activeLyricIndex;
 
-    if (lines.isEmpty) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 320),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(Icons.lyrics_outlined, size: 48, color: colors.textMuted),
-              const SizedBox(height: 12),
-              Text(
-                'Для цього файлу немає тексту',
-                textAlign: TextAlign.center,
-                style: KobzarTypography.sans(
-                  size: 17,
-                  weight: FontWeight.w600,
-                  color: colors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Оберіть одну з шести вбудованих українських мелодій, щоб читати слова під час звучання.',
-                textAlign: TextAlign.center,
-                style: KobzarTypography.sans(
-                  size: 14,
-                  weight: FontWeight.w400,
-                  color: colors.textSecondary,
-                ),
-              ),
-            ],
-          ),
+    if (track.hasAnyLyrics) {
+      _maybeAutoScrollLyrics(track.id, activeIdx);
+    }
+
+    final toolbar = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: <Widget>[
+        _InfoBadge(
+          text: track.lyricsSource == LyricsSource.none
+              ? 'Без тексту'
+              : track.lyricsSource.label,
+          color: colors.accentSecondarySoft,
+          borderColor: colors.accentSecondary.withValues(alpha: 0.45),
+          textColor: colors.isDark
+              ? colors.accentSecondary
+              : colors.accentSecondaryText,
         ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: <Widget>[
+            OutlinedButton.icon(
+              onPressed: () => _showLyricsSearchDialog(context),
+              icon: const Icon(Icons.travel_explore_rounded, size: 18),
+              label: const Text('Знайти текст'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _c.importLyricsFile,
+              icon: const Icon(Icons.upload_file_rounded, size: 18),
+              label: const Text('Імпорт .LRC'),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    if (!track.hasAnyLyrics) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          toolbar,
+          const SizedBox(height: 12),
+          Divider(height: 1, color: colors.borderSubtle),
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 340),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.lyrics_outlined,
+                        size: 48,
+                        color: colors.textMuted,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Для цього файлу немає тексту',
+                        textAlign: TextAlign.center,
+                        style: KobzarTypography.sans(
+                          size: 17,
+                          weight: FontWeight.w600,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Знайдіть синхронізований текст онлайн через LRCLIB або імпортуйте локальний файл .lrc чи .txt.',
+                        textAlign: TextAlign.center,
+                        style: KobzarTypography.sans(
+                          size: 14,
+                          weight: FontWeight.w400,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     }
 
+    final lines = track.lyrics;
+    final synced = track.syncedLyrics;
     final nonEmptyCount = lines.where((l) => l.trim().isNotEmpty).length;
     var nonEmptySeen = 0;
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(4, 4, 4, isMobile ? 24 : 16),
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                track.title,
-                style: KobzarTypography.serif(
-                  size: isMobile ? 20 : 22,
-                  weight: FontWeight.w600,
-                  color: colors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                track.artist,
-                style: KobzarTypography.sans(
-                  size: 13,
-                  weight: FontWeight.w500,
-                  color: colors.textMuted,
-                ),
-              ),
-              const SizedBox(height: 16),
-              for (var i = 0; i < lines.length; i++)
-                Builder(
-                  builder: (context) {
-                    final line = lines[i];
-                    if (line.trim().isEmpty) {
-                      return const SizedBox(height: 14);
-                    }
-                    final lineOrdinal = nonEmptySeen++;
-                    final isCurrent = i == activeIdx;
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () {
-                        if (_c.duration.inMilliseconds > 0 && nonEmptyCount > 0) {
-                          final ms = (_c.duration.inMilliseconds *
-                                  (lineOrdinal / nonEmptyCount))
-                              .round();
-                          _c.seek(Duration(milliseconds: ms));
-                        }
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        width: double.infinity,
-                        margin: const EdgeInsets.symmetric(vertical: 2),
-                        padding: EdgeInsets.fromLTRB(isCurrent ? 12 : 4, 4, 8, 4),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            left: BorderSide(
-                              color: isCurrent
-                                  ? colors.accentPrimary
-                                  : Colors.transparent,
-                              width: 2.5,
-                            ),
-                          ),
-                        ),
-                        child: Text(
-                          line,
-                          style: KobzarTypography.serif(
-                            size: isCurrent
-                                ? (isMobile ? 19 : 21)
-                                : (isMobile ? 16 : 17),
-                            weight:
-                                isCurrent ? FontWeight.w600 : FontWeight.w400,
-                            color: isCurrent
-                                ? colors.textPrimary
-                                : colors.textSecondary,
-                            height: 1.48,
-                          ),
-                        ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        toolbar,
+        const SizedBox(height: 10),
+        Divider(height: 1, color: colors.borderSubtle),
+        const SizedBox(height: 8),
+        Expanded(
+          child: SingleChildScrollView(
+            controller: _lyricsScrollController,
+            padding: EdgeInsets.fromLTRB(4, 4, 4, isMobile ? 28 : 20),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 580),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      track.title,
+                      style: KobzarTypography.serif(
+                        size: isMobile ? 20 : 22,
+                        weight: FontWeight.w600,
+                        color: colors.textPrimary,
                       ),
-                    );
-                  },
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      hasSynced
+                          ? '${track.artist} · Синхронізовано'
+                          : track.artist,
+                      style: KobzarTypography.sans(
+                        size: 13,
+                        weight: FontWeight.w500,
+                        color: colors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (hasSynced)
+                      for (var i = 0; i < synced.length; i++)
+                        Builder(
+                          builder: (context) {
+                            final item = synced[i];
+                            final isCurrent = i == activeIdx;
+                            final lineKey = _lyricLineKeys.putIfAbsent(
+                              i,
+                              () => GlobalKey(),
+                            );
+                            return InkWell(
+                              key: lineKey,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => _c.seek(item.timestamp),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                width: double.infinity,
+                                margin: const EdgeInsets.symmetric(vertical: 2),
+                                padding: EdgeInsets.fromLTRB(
+                                  isCurrent ? 12 : 6,
+                                  6,
+                                  8,
+                                  6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isCurrent
+                                      ? colors.accentPrimarySoft.withValues(alpha: 0.45)
+                                      : Colors.transparent,
+                                  borderRadius: const BorderRadius.only(
+                                    topRight: Radius.circular(8),
+                                    bottomRight: Radius.circular(8),
+                                  ),
+                                  border: Border(
+                                    left: BorderSide(
+                                      color: isCurrent
+                                          ? colors.accentPrimary
+                                          : Colors.transparent,
+                                      width: 3,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Text(
+                                        item.text,
+                                        style: KobzarTypography.serif(
+                                          size: isCurrent
+                                              ? (isMobile ? 19 : 21)
+                                              : (isMobile ? 16 : 17),
+                                          weight: isCurrent
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          color: isCurrent
+                                              ? colors.textPrimary
+                                              : colors.textSecondary,
+                                          height: 1.45,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      KobzarTrack.formatDuration(item.timestamp),
+                                      style: KobzarTypography.sans(
+                                        size: 12,
+                                        weight: isCurrent
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        color: isCurrent
+                                            ? colors.accentPrimary
+                                            : colors.textMuted,
+                                        tabular: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        )
+                    else
+                      for (var i = 0; i < lines.length; i++)
+                        Builder(
+                          builder: (context) {
+                            final line = lines[i];
+                            if (line.trim().isEmpty) {
+                              return const SizedBox(height: 14);
+                            }
+                            final lineOrdinal = nonEmptySeen++;
+                            final isCurrent = i == activeIdx;
+                            final lineKey = _lyricLineKeys.putIfAbsent(
+                              i,
+                              () => GlobalKey(),
+                            );
+                            return InkWell(
+                              key: lineKey,
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
+                                if (_c.duration.inMilliseconds > 0 &&
+                                    nonEmptyCount > 0) {
+                                  final ms = (_c.duration.inMilliseconds *
+                                          (lineOrdinal / nonEmptyCount))
+                                      .round();
+                                  _c.seek(Duration(milliseconds: ms));
+                                }
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                width: double.infinity,
+                                margin: const EdgeInsets.symmetric(vertical: 2),
+                                padding: EdgeInsets.fromLTRB(
+                                  isCurrent ? 12 : 4,
+                                  4,
+                                  8,
+                                  4,
+                                ),
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    left: BorderSide(
+                                      color: isCurrent
+                                          ? colors.accentPrimary
+                                          : Colors.transparent,
+                                      width: 2.5,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  line,
+                                  style: KobzarTypography.serif(
+                                    size: isCurrent
+                                        ? (isMobile ? 19 : 21)
+                                        : (isMobile ? 16 : 17),
+                                    weight: isCurrent
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: isCurrent
+                                        ? colors.textPrimary
+                                        : colors.textSecondary,
+                                    height: 1.48,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                  ],
                 ),
-            ],
+              ),
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 
   // ---------------------------------------------------------------------------
-  // TAB 3: SOUND & 3-BAND EQ
+  // TAB 3: SOUND, TIMBRE CARDS, CALIBRATION EQ & TELEMETRY
   // ---------------------------------------------------------------------------
 
   Widget _buildSoundTab(BuildContext context, {required bool isMobile}) {
     final colors = context.kobzarColors;
     final eq = _c.eq;
+    final synth = _c.currentSynth;
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final useHorizontalEq = isMobile && textScale >= 1.5;
+    final timbreChanged = _c.lastTimbreChangeLabel;
 
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(2, 4, 2, isMobile ? 24 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // 1. Тембр (3 шт.)
-          _SectionHeader(
-            title: 'Тембр інструмента',
-            subtitle: _c.timbre.description,
-          ),
-          const SizedBox(height: 10),
+          // 1. Картки тембрів із міні-ілюстрацією хвилі, шкалами та прев'ю
           Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
-            runSpacing: 8,
-            children: TimbreType.values.map((timbre) {
-              final active = _c.timbre == timbre;
-              return ChoiceChip(
-                selected: active,
-                showCheckmark: false,
-                label: Text(
-                  timbre.label,
-                  style: KobzarTypography.sans(
-                    size: 13,
-                    weight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active ? colors.accentPrimary : colors.textSecondary,
+            runSpacing: 6,
+            children: <Widget>[
+              _SectionHeader(
+                title: 'Тембр інструмента',
+                subtitle: _c.timbre.description,
+              ),
+              if (timbreChanged != null)
+                Semantics(
+                  liveRegion: true,
+                  child: _InfoBadge(
+                    text: 'Тембр змінено: $timbreChanged',
+                    color: colors.accentPrimarySoft,
+                    borderColor: colors.accentPrimary,
+                    textColor: colors.accentPrimary,
                   ),
                 ),
-                backgroundColor: colors.bgSurface,
-                selectedColor: colors.accentPrimarySoft,
-                side: BorderSide(
-                  color: active ? colors.accentPrimary : colors.borderStrong,
-                ),
-                shape: const StadiumBorder(),
-                onSelected: (_) => _c.setTimbre(timbre),
+            ],
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stackCards = constraints.maxWidth < 460 || textScale >= 1.4;
+              if (stackCards) {
+                return Column(
+                  children: <Widget>[
+                    for (var i = 0; i < TimbreType.values.length; i++) ...<Widget>[
+                      _TimbreCard(
+                        timbre: TimbreType.values[i],
+                        active: _c.timbre == TimbreType.values[i],
+                        onSelect: () => _c.setTimbre(TimbreType.values[i]),
+                        onPreview: () =>
+                            _c.playTimbrePreview(TimbreType.values[i]),
+                      ),
+                      if (i < TimbreType.values.length - 1)
+                        const SizedBox(height: 8),
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  for (var i = 0; i < TimbreType.values.length; i++) ...<Widget>[
+                    Expanded(
+                      child: _TimbreCard(
+                        timbre: TimbreType.values[i],
+                        active: _c.timbre == TimbreType.values[i],
+                        onSelect: () => _c.setTimbre(TimbreType.values[i]),
+                        onPreview: () =>
+                            _c.playTimbrePreview(TimbreType.values[i]),
+                      ),
+                    ),
+                    if (i < TimbreType.values.length - 1)
+                      const SizedBox(width: 8),
+                  ],
+                ],
               );
-            }).toList(),
+            },
           ),
           const SizedBox(height: 20),
           Divider(height: 1, color: colors.borderSubtle),
           const SizedBox(height: 16),
 
-          // 2. Рівно 3-смуговий biquad EQ
+          // 2. Калібрування EQ (крива АЧХ + A/B байпас + телеметрія)
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -1880,17 +2120,155 @@ class _HomeScreenState extends State<HomeScreen> {
             runSpacing: 8,
             children: <Widget>[
               const _SectionHeader(
-                title: 'Еквалайзер (3 смуги)',
-                subtitle: 'Biquad-фільтри -12…+12 дБ',
+                title: 'Еквалайзер і калібрування',
+                subtitle: 'Biquad-фільтри 20 Гц – 20 кГц (−12…+12 дБ)',
               ),
-              OutlinedButton.icon(
-                onPressed: eq.isFlat && (eq.reverbMix - 0.25).abs() < 0.01
-                    ? null
-                    : _c.resetEq,
-                icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                label: const Text('Скинути'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: <Widget>[
+                  FilterChip(
+                    selected: eq.bypassEq,
+                    showCheckmark: false,
+                    avatar: Icon(
+                      eq.bypassEq
+                          ? Icons.hearing_disabled_rounded
+                          : Icons.compare_arrows_rounded,
+                      size: 16,
+                      color: eq.bypassEq
+                          ? colors.accentSecondaryText
+                          : colors.textSecondary,
+                    ),
+                    label: Text(
+                      'Обхід EQ (A/B)',
+                      style: KobzarTypography.sans(
+                        size: 13,
+                        weight: eq.bypassEq ? FontWeight.w600 : FontWeight.w500,
+                        color: eq.bypassEq
+                            ? colors.accentSecondaryText
+                            : colors.textSecondary,
+                      ),
+                    ),
+                    backgroundColor: colors.bgSurface,
+                    selectedColor: colors.accentSecondarySoft,
+                    side: BorderSide(
+                      color: eq.bypassEq
+                          ? colors.accentSecondary
+                          : colors.borderStrong,
+                    ),
+                    shape: const StadiumBorder(),
+                    onSelected: (_) => _c.toggleEqBypass(),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: eq.isFlat &&
+                            !eq.bypassEq &&
+                            (eq.reverbMix - 0.25).abs() < 0.01
+                        ? null
+                        : _c.resetEq,
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    label: const Text('Скинути'),
+                  ),
+                ],
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+
+          // Жива аналітична крива АЧХ
+          EqCalibrationCurve(
+            eq: eq,
+            height: isMobile ? 136 : 154,
+          ),
+          const SizedBox(height: 10),
+
+          // Компактна картка «Телеметрія / Калібрування»
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.bgSurface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: colors.isDark
+                    ? colors.borderSubtle
+                    : colors.borderStrong.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    Text(
+                      'Телеметрія / Калібрування',
+                      style: KobzarTypography.sans(
+                        size: 13,
+                        weight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    if (synth != null)
+                      _InfoBadge(
+                        text: synth.limiterEngaged
+                            ? "М'яке обмеження"
+                            : 'Чистий сигнал',
+                        color: synth.limiterEngaged
+                            ? colors.warningBg
+                            : colors.successBg,
+                        borderColor: synth.limiterEngaged
+                            ? colors.warning
+                            : colors.success,
+                        textColor: synth.limiterEngaged
+                            ? colors.warning
+                            : colors.success,
+                      )
+                    else
+                      Text(
+                        'Для локального файлу',
+                        style: KobzarTypography.sans(
+                          size: 12,
+                          weight: FontWeight.w400,
+                          color: colors.textMuted,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 18,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    _DetailItem(
+                      label: 'Пік dBFS',
+                      value: synth != null
+                          ? '${synth.peakDbfs.toStringAsFixed(1)} дБ'
+                          : '—',
+                    ),
+                    _DetailItem(
+                      label: 'RMS dBFS',
+                      value: synth != null
+                          ? '${synth.rmsDbfs.toStringAsFixed(1)} дБ'
+                          : '—',
+                    ),
+                    _DetailItem(
+                      label: 'Крест-фактор',
+                      value: synth != null
+                          ? '${synth.crestFactorDb.toStringAsFixed(1)} дБ'
+                          : '—',
+                    ),
+                    _DetailItem(
+                      label: 'Запас до кліпінгу',
+                      value: synth != null
+                          ? '${synth.headroomDb.toStringAsFixed(1)} дБ'
+                          : '—',
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
 
@@ -1921,7 +2299,7 @@ class _HomeScreenState extends State<HomeScreen> {
               );
             }).toList(),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
           Container(
             padding: const EdgeInsets.all(14),
@@ -1934,57 +2312,60 @@ class _HomeScreenState extends State<HomeScreen> {
                     : colors.borderStrong.withValues(alpha: 0.45),
               ),
             ),
-            child: useHorizontalEq
-                ? Column(
-                    children: <Widget>[
-                      _HorizontalEqSlider(
-                        label: 'Баси · 120 Гц',
-                        valueDb: eq.lowDb,
-                        onChanged: (v) => _c.updateEq(lowDb: v),
-                      ),
-                      const SizedBox(height: 8),
-                      _HorizontalEqSlider(
-                        label: 'Середина · 1 кГц',
-                        valueDb: eq.midDb,
-                        onChanged: (v) => _c.updateEq(midDb: v),
-                      ),
-                      const SizedBox(height: 8),
-                      _HorizontalEqSlider(
-                        label: 'Високі · 6 кГц',
-                        valueDb: eq.highDb,
-                        onChanged: (v) => _c.updateEq(highDb: v),
-                      ),
-                    ],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Expanded(
-                        child: _VerticalEqBand(
-                          title: 'Баси',
-                          freq: '120 Гц',
+            child: Opacity(
+              opacity: eq.bypassEq ? 0.65 : 1.0,
+              child: useHorizontalEq
+                  ? Column(
+                      children: <Widget>[
+                        _HorizontalEqSlider(
+                          label: 'Баси · 120 Гц',
                           valueDb: eq.lowDb,
                           onChanged: (v) => _c.updateEq(lowDb: v),
                         ),
-                      ),
-                      Expanded(
-                        child: _VerticalEqBand(
-                          title: 'Середина',
-                          freq: '1 кГц',
+                        const SizedBox(height: 8),
+                        _HorizontalEqSlider(
+                          label: 'Середина · 1 кГц',
                           valueDb: eq.midDb,
                           onChanged: (v) => _c.updateEq(midDb: v),
                         ),
-                      ),
-                      Expanded(
-                        child: _VerticalEqBand(
-                          title: 'Високі',
-                          freq: '6 кГц',
+                        const SizedBox(height: 8),
+                        _HorizontalEqSlider(
+                          label: 'Високі · 6 кГц',
                           valueDb: eq.highDb,
                           onChanged: (v) => _c.updateEq(highDb: v),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Expanded(
+                          child: _VerticalEqBand(
+                            title: 'Баси',
+                            freq: '120 Гц',
+                            valueDb: eq.lowDb,
+                            onChanged: (v) => _c.updateEq(lowDb: v),
+                          ),
+                        ),
+                        Expanded(
+                          child: _VerticalEqBand(
+                            title: 'Середина',
+                            freq: '1 кГц',
+                            valueDb: eq.midDb,
+                            onChanged: (v) => _c.updateEq(midDb: v),
+                          ),
+                        ),
+                        Expanded(
+                          child: _VerticalEqBand(
+                            title: 'Високі',
+                            freq: '6 кГц',
+                            valueDb: eq.highDb,
+                            onChanged: (v) => _c.updateEq(highDb: v),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
           ),
           const SizedBox(height: 16),
 
@@ -2067,20 +2448,11 @@ class _HomeScreenState extends State<HomeScreen> {
                       ? '44.1 kHz · 16-bit · Stereo WAV'
                       : _c.currentTrack.formatLabel,
                 ),
-                if (_c.currentSynth != null) ...<Widget>[
-                  _DetailItem(
-                    label: 'Гучність (RMS)',
-                    value: '${_c.currentSynth!.rmsDb.toStringAsFixed(1)} дБ',
-                  ),
-                  _DetailItem(
-                    label: 'Пік сигналу',
-                    value: '${_c.currentSynth!.peakDb.toStringAsFixed(1)} дБ',
-                  ),
-                ],
                 if (_c.currentTrack.bpm != null)
                   _DetailItem(
                     label: 'Темп',
-                    value: '${_c.currentTrack.bpm} BPM (${_c.currentTrack.timeSignature ?? ''})',
+                    value:
+                        '${_c.currentTrack.bpm} BPM (${_c.currentTrack.timeSignature ?? ''})',
                   ),
                 if (_c.currentTrack.musicalKey != null)
                   _DetailItem(
@@ -2232,12 +2604,18 @@ class _AlbumArtwork extends StatelessWidget {
     required this.size,
     required this.borderRadius,
     required this.isPlaying,
+    this.onPickCover,
+    this.onCycleCover,
+    this.onResetCover,
   });
 
   final KobzarTrack track;
   final double size;
   final double borderRadius;
   final bool isPlaying;
+  final VoidCallback? onPickCover;
+  final VoidCallback? onCycleCover;
+  final VoidCallback? onResetCover;
 
   @override
   Widget build(BuildContext context) {
@@ -2256,8 +2634,9 @@ class _AlbumArtwork extends StatelessWidget {
           borderRadius: BorderRadius.circular(borderRadius),
           border: Border.all(
             color: colors.isDark
-                ? Colors.white.withValues(alpha: 0.08)
+                ? colors.borderStrong.withValues(alpha: 0.45)
                 : colors.borderSubtle,
+            width: 0.9,
           ),
           boxShadow: <BoxShadow>[
             BoxShadow(
@@ -2272,56 +2651,73 @@ class _AlbumArtwork extends StatelessWidget {
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(borderRadius),
-          child: AnimatedSwitcher(
-            duration:
-                disableAnim ? Duration.zero : const Duration(milliseconds: 280),
-            child: track.coverAsset != null
-                ? Image.asset(
-                    track.coverAsset!,
-                    key: ValueKey<String>(track.id),
-                    width: size,
-                    height: size,
-                    fit: BoxFit.cover,
-                    filterQuality: FilterQuality.medium,
-                    errorBuilder: (_, _, _) => _ArtworkFallback(
-                      colors: colors,
-                      size: size,
-                    ),
-                  )
-                : _ArtworkFallback(
-                    key: ValueKey<String>('fb_${track.id}'),
-                    colors: colors,
-                    size: size,
+          borderRadius: BorderRadius.circular(borderRadius - 0.9),
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              AnimatedSwitcher(
+                duration: disableAnim
+                    ? Duration.zero
+                    : const Duration(milliseconds: 280),
+                child: KobzarCoverArt(
+                  key: ValueKey<String>(
+                    '${track.id}_${track.customCoverPath ?? ''}_${track.coverSeed}_${track.coverStyle?.id ?? 'auto'}',
                   ),
+                  track: track,
+                  size: size,
+                  borderRadius: borderRadius - 0.9,
+                  showBorder: false,
+                ),
+              ),
+              if (!track.isBuiltin &&
+                  (onPickCover != null || onCycleCover != null))
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: Material(
+                    color: const Color(0xFF0B0F19).withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(999),
+                    child: PopupMenuButton<String>(
+                      tooltip: 'Змінити обкладинку',
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(
+                        Icons.edit_outlined,
+                        size: 18,
+                        color: Colors.white,
+                      ),
+                      onSelected: (action) {
+                        switch (action) {
+                          case 'pick':
+                            onPickCover?.call();
+                          case 'regen':
+                            onCycleCover?.call();
+                          case 'reset':
+                            onResetCover?.call();
+                        }
+                      },
+                      itemBuilder: (_) => <PopupMenuEntry<String>>[
+                        if (onPickCover != null)
+                          const PopupMenuItem<String>(
+                            value: 'pick',
+                            child: Text('Вибрати зображення…'),
+                          ),
+                        if (onCycleCover != null)
+                          const PopupMenuItem<String>(
+                            value: 'regen',
+                            child: Text('Згенерувати іншу'),
+                          ),
+                        if (onResetCover != null)
+                          const PopupMenuItem<String>(
+                            value: 'reset',
+                            child: Text('Скинути'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ArtworkFallback extends StatelessWidget {
-  const _ArtworkFallback({
-    super.key,
-    required this.colors,
-    required this.size,
-  });
-
-  final KobzarColors colors;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      color: colors.bgElevated,
-      alignment: Alignment.center,
-      child: Icon(
-        Icons.music_note_rounded,
-        size: size * 0.36,
-        color: colors.textMuted,
       ),
     );
   }
@@ -2564,6 +2960,401 @@ class _DetailItem extends StatelessWidget {
             color: colors.textPrimary,
             tabular: true,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TimbreCard extends StatelessWidget {
+  const _TimbreCard({
+    required this.timbre,
+    required this.active,
+    required this.onSelect,
+    required this.onPreview,
+  });
+
+  final TimbreType timbre;
+  final bool active;
+  final VoidCallback onSelect;
+  final VoidCallback onPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.kobzarColors;
+    final bg = active ? colors.accentPrimarySoft : colors.bgSurface;
+    final border = active
+        ? colors.accentPrimary
+        : (colors.isDark
+            ? colors.borderSubtle
+            : colors.borderStrong.withValues(alpha: 0.55));
+
+    return Semantics(
+      button: true,
+      selected: active,
+      label: '${timbre.label}. ${timbre.description}',
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onSelect,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: border, width: active ? 1.4 : 1.0),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        timbre.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KobzarTypography.sans(
+                          size: 14,
+                          weight: FontWeight.w700,
+                          color: active
+                              ? colors.accentPrimary
+                              : colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    if (active)
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 16,
+                        color: colors.accentPrimary,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TimbreEnvelopePreview(
+                  timbre: timbre,
+                  active: active,
+                  width: double.infinity,
+                  height: 30,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  timbre.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: KobzarTypography.sans(
+                    size: 12,
+                    weight: FontWeight.w400,
+                    color: colors.textSecondary,
+                    height: 1.3,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _TraitBar(label: 'Атака', value: timbre.attackLevel, active: active),
+                const SizedBox(height: 4),
+                _TraitBar(
+                  label: 'Яскравість',
+                  value: timbre.brightnessLevel,
+                  active: active,
+                ),
+                const SizedBox(height: 4),
+                _TraitBar(
+                  label: 'Сустейн',
+                  value: timbre.sustainLevel,
+                  active: active,
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(0, 32),
+                  ),
+                  onPressed: onPreview,
+                  icon: const Icon(Icons.volume_up_rounded, size: 16),
+                  label: const Text('Послухати'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TraitBar extends StatelessWidget {
+  const _TraitBar({
+    required this.label,
+    required this.value,
+    required this.active,
+  });
+
+  final String label;
+  final double value;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.kobzarColors;
+    return Row(
+      children: <Widget>[
+        SizedBox(
+          width: 72,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: KobzarTypography.sans(
+              size: 11,
+              weight: FontWeight.w500,
+              color: colors.textMuted,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: value.clamp(0.0, 1.0),
+              minHeight: 4,
+              backgroundColor: colors.trackRail.withValues(alpha: 0.30),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                active ? colors.accentPrimary : colors.accentSecondary,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LyricsSearchDialog extends StatefulWidget {
+  const _LyricsSearchDialog({
+    required this.controller,
+    required this.initialQuery,
+  });
+
+  final PlayerController controller;
+  final String initialQuery;
+
+  @override
+  State<_LyricsSearchDialog> createState() => _LyricsSearchDialogState();
+}
+
+class _LyricsSearchDialogState extends State<_LyricsSearchDialog> {
+  late final TextEditingController _queryController;
+  bool _loading = false;
+  String? _error;
+  List<LrcLibSearchResult>? _results;
+
+  @override
+  void initState() {
+    super.initState();
+    _queryController = TextEditingController(text: widget.initialQuery);
+  }
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runSearch() async {
+    final q = _queryController.text.trim();
+    if (q.isEmpty) {
+      setState(() => _error = 'Введіть назву пісні або виконавця.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await widget.controller.searchOnlineLyrics(q);
+      if (!mounted) return;
+      setState(() {
+        _results = list;
+        _loading = false;
+      });
+    } on LyricsServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Не вдалося виконати пошук текстів. Перевірте мережу.';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.kobzarColors;
+
+    return AlertDialog(
+      title: const Text('Пошук тексту (LRCLIB)'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              TextField(
+                controller: _queryController,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _runSearch(),
+                decoration: InputDecoration(
+                  hintText: 'Назва пісні або виконавець…',
+                  suffixIcon: IconButton(
+                    tooltip: 'Шукати',
+                    onPressed: _loading ? null : _runSearch,
+                    icon: const Icon(Icons.search_rounded),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_error != null)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colors.errorBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: colors.kalynaRed),
+                  ),
+                  child: Text(
+                    _error!,
+                    style: KobzarTypography.sans(
+                      size: 13,
+                      weight: FontWeight.w500,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                )
+              else if (_results != null && _results!.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'За цим запитом текстів не знайдено. Спробуйте уточнити назву або імпортувати .LRC файл.',
+                    textAlign: TextAlign.center,
+                    style: KobzarTypography.sans(
+                      size: 13,
+                      weight: FontWeight.w400,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                )
+              else if (_results != null)
+                Column(
+                  children: _results!.take(12).map((item) {
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: colors.bgSurface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: colors.borderSubtle),
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () async {
+                          final nav = Navigator.of(context);
+                          await widget.controller.applyOnlineLyrics(item);
+                          if (nav.canPop()) nav.pop();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                item.trackName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: KobzarTypography.sans(
+                                  size: 14,
+                                  weight: FontWeight.w600,
+                                  color: colors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                item.albumName != null && item.albumName!.isNotEmpty
+                                    ? '${item.artistName} · ${item.albumName}'
+                                    : item.artistName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: KobzarTypography.sans(
+                                  size: 12,
+                                  weight: FontWeight.w400,
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: <Widget>[
+                                  _InfoBadge(
+                                    text: item.hasSynced
+                                        ? 'Синхронізований'
+                                        : 'Звичайний',
+                                    color: item.hasSynced
+                                        ? colors.accentPrimarySoft
+                                        : colors.bgElevated,
+                                    borderColor: item.hasSynced
+                                        ? colors.accentPrimary
+                                        : colors.borderStrong,
+                                    textColor: item.hasSynced
+                                        ? colors.accentPrimary
+                                        : colors.textSecondary,
+                                  ),
+                                  _InfoBadge(
+                                    text: item.durationLabel,
+                                    color: colors.bgElevated,
+                                    borderColor: colors.borderSubtle,
+                                    textColor: colors.textMuted,
+                                    tabular: true,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Закрити'),
+        ),
+        FilledButton.icon(
+          onPressed: _loading ? null : _runSearch,
+          icon: const Icon(Icons.search_rounded, size: 18),
+          label: const Text('Шукати'),
         ),
       ],
     );

@@ -123,5 +123,59 @@ void main() {
       expect(controller.position.inSeconds, 5);
       controller.dispose();
     });
+
+    test('v1.1.0: унікальні обкладинки, bypassEq, індикатор тембру, synced lyrics, cycleCover', () async {
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      // 6 унікальних обкладинок
+      final coverSet = controller.tracks.map((t) => t.coverAsset).toSet();
+      expect(coverSet.length, 6);
+
+      // Індикатор зміни тембру
+      expect(controller.lastTimbreChangeLabel, isNull);
+      controller.setTimbre(TimbreType.sopilka);
+      expect(controller.lastTimbreChangeLabel, 'Бандура → Сопілка');
+
+      // A/B байпас EQ не втрачає значення повзунків
+      controller.updateEq(lowDb: 8.0, midDb: -2.0, highDb: 4.0);
+      expect(controller.eq.bypassEq, isFalse);
+      controller.toggleEqBypass();
+      expect(controller.eq.bypassEq, isTrue);
+      expect(controller.eq.lowDb, 8.0);
+      expect(controller.eq.effectiveLowDb, 0.0);
+      controller.toggleEqBypass();
+      expect(controller.eq.bypassEq, isFalse);
+      expect(controller.eq.effectiveLowDb, 8.0);
+
+      // Синхронізований activeLyricIndex відповідає реальній позиції
+      await controller.seek(Duration.zero);
+      expect(controller.activeLyricIndex, 0);
+      final secondTs = controller.currentTrack.syncedLyrics[1].timestamp;
+      await controller.seek(secondTs + const Duration(milliseconds: 200));
+      expect(controller.activeLyricIndex, 1);
+
+      // Цикл процедурної обкладинки для локального треку
+      controller.addLocalTrackForTesting(
+        const KobzarTrack(
+          id: 'local_test_1',
+          title: 'Весна в Карпатах',
+          artist: 'Тестовий гурт',
+          album: 'Тест',
+          duration: Duration(seconds: 120),
+          isBuiltin: false,
+          formatLabel: 'MP3 · Локальний файл',
+        ),
+      );
+      controller.cycleProceduralCover('local_test_1');
+      final updated = controller.tracks.firstWhere((t) => t.id == 'local_test_1');
+      expect(updated.coverSeed, 1);
+      expect(updated.coverStyle, isNotNull);
+
+      await controller.resetTrackCover('local_test_1');
+      final reset = controller.tracks.firstWhere((t) => t.id == 'local_test_1');
+      expect(reset.coverSeed, 0);
+      expect(reset.coverStyle, isNull);
+    });
   });
 }

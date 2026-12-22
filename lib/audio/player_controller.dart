@@ -10,7 +10,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track.dart';
+import 'artwork_extractor.dart';
 import 'dsp_engine.dart';
+import 'lrc_parser.dart';
+import 'lyrics_service.dart';
 import 'melodies.dart';
 
 const String _kPrefThemeDark = 'kobzar_theme_dark';
@@ -25,16 +28,22 @@ const String _kPrefVisualizerMode = 'kobzar_visualizer_mode';
 
 /// Центральний контролер стану плеєра «Кобзар».
 class PlayerController extends ChangeNotifier {
-  PlayerController({this.enableAudioBackend = true}) {
+  PlayerController({
+    this.enableAudioBackend = true,
+    LyricsService? lyricsService,
+  }) : _lyricsService = lyricsService ?? LyricsService() {
     _tracks = List<KobzarTrack>.from(kBuiltinTracks);
     if (enableAudioBackend) {
       _player = AudioPlayer();
+      _previewPlayer = AudioPlayer();
       _setupPlayerListeners();
     }
   }
 
   final bool enableAudioBackend;
+  final LyricsService _lyricsService;
   AudioPlayer? _player;
+  AudioPlayer? _previewPlayer;
   SharedPreferences? _prefs;
 
   final List<StreamSubscription<dynamic>> _subscriptions =
@@ -106,14 +115,23 @@ class PlayerController extends ChangeNotifier {
   String? _statusMessage;
   String? get statusMessage => _statusMessage;
 
+  String? _lastTimbreChangeLabel;
+  String? get lastTimbreChangeLabel => _lastTimbreChangeLabel;
+
+  bool _isPreviewingTimbre = false;
+  bool get isPreviewingTimbre => _isPreviewingTimbre;
+
   SynthResult? _currentSynth;
   SynthResult? get currentSynth => _currentSynth;
 
   String? _activeTempWavPath;
+  String? _activePreviewWavPath;
   final Set<String> _ownedTempWavPaths = <String>{};
   int _synthGeneration = 0;
+  int _previewGeneration = 0;
   Timer? _eqDebounceTimer;
   Timer? _statusClearTimer;
+  Timer? _timbreBadgeTimer;
   bool _disposed = false;
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -142,8 +160,27 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// Індекс активного рядка тексту пісні (синхронізовано з позицією відтворення).
+  ///
+  /// Якщо трек має [KobzarTrack.syncedLyrics], повертає індекс у списку `syncedLyrics`;
+  /// інакше обчислює пропорційний індекс у звичайному `lyrics`.
   int get activeLyricIndex {
-    final lines = currentTrack.lyrics;
+    final track = currentTrack;
+    final posMs = _position.inMilliseconds;
+
+    if (track.hasSyncedLyrics) {
+      final synced = track.syncedLyrics;
+      var active = 0;
+      for (var i = 0; i < synced.length; i++) {
+        if (synced[i].timestamp.inMilliseconds <= posMs + 120) {
+          active = i;
+        } else {
+          break;
+        }
+      }
+      return active;
+    }
+
+    final lines = track.lyrics;
     if (lines.isEmpty || _duration.inMilliseconds <= 0) {
       return -1;
     }
@@ -154,8 +191,7 @@ class PlayerController extends ChangeNotifier {
       }
     }
     if (nonEmptyIndices.isEmpty) return -1;
-    final progress = (_position.inMilliseconds / _duration.inMilliseconds)
-        .clamp(0.0, 0.9999);
+    final progress = (posMs / _duration.inMilliseconds).clamp(0.0, 0.9999);
     final pos = (progress * nonEmptyIndices.length).floor();
     return nonEmptyIndices[pos.clamp(0, nonEmptyIndices.length - 1)];
   }
@@ -391,11 +427,88 @@ class PlayerController extends ChangeNotifier {
 
   void setTimbre(TimbreType timbre) {
     if (_timbre == timbre) return;
+    final previous = _timbre;
     _timbre = timbre;
+    _lastTimbreChangeLabel = '${previous.label} → ${timbre.label}';
+    _timbreBadgeTimer?.cancel();
+    _timbreBadgeTimer = Timer(const Duration(seconds: 8), () {
+      _lastTimbreChangeLabel = null;
+      _safeNotify();
+    });
     _prefs?.setString(_kPrefTimbre, timbre.id);
     _safeNotify();
+
+    if (!_isPlaying && enableAudioBackend) {
+      unawaited(playTimbrePreview(timbre));
+    }
     if (currentTrack.isBuiltin) {
       _scheduleResynth(immediate: true);
+    }
+  }
+
+  /// Миттєве аудіо-прев'ю короткого арпеджіо-акорду вибраного тембру.
+  Future<void> playTimbrePreview(TimbreType timbre) async {
+    final gen = ++_previewGeneration;
+    bool isStale() => _disposed || gen != _previewGeneration;
+    _isPreviewingTimbre = true;
+    _safeNotify();
+
+    String? previewPath;
+    try {
+      final wavBytes = await Isolate.run(() => renderTimbrePreviewWav(timbre));
+      if (isStale()) return;
+
+      if (!enableAudioBackend || _previewPlayer == null) {
+        _isPreviewingTimbre = false;
+        _safeNotify();
+        return;
+      }
+
+      final tempDir = await getTemporaryDirectory();
+      if (isStale()) return;
+      final candidatePath =
+          '${tempDir.path}/kobzar_preview_${timbre.id}_$gen.wav';
+      await File(candidatePath).writeAsBytes(wavBytes, flush: true);
+      previewPath = candidatePath;
+      _ownedTempWavPaths.add(candidatePath);
+
+      if (isStale()) {
+        unawaited(_deleteTempFileQuietly(candidatePath));
+        return;
+      }
+
+      final prevPath = _activePreviewWavPath;
+      await _previewPlayer!.stop();
+      if (isStale()) {
+        unawaited(_deleteTempFileQuietly(candidatePath));
+        return;
+      }
+
+      _activePreviewWavPath = candidatePath;
+      if (prevPath != null && prevPath != candidatePath) {
+        unawaited(_deleteTempFileQuietly(prevPath));
+      }
+
+      await _previewPlayer!.setVolume(_volume.clamp(0.15, 1.0));
+      if (isStale()) {
+        if (_activePreviewWavPath == candidatePath) {
+          _activePreviewWavPath = null;
+        }
+        unawaited(_deleteTempFileQuietly(candidatePath));
+        return;
+      }
+
+      await _previewPlayer!.play(DeviceFileSource(candidatePath));
+    } catch (_) {
+      if (previewPath != null && previewPath != _activePreviewWavPath) {
+        unawaited(_deleteTempFileQuietly(previewPath));
+      }
+      // Прев'ю не повинно ламати основне відтворення.
+    } finally {
+      if (!isStale()) {
+        _isPreviewingTimbre = false;
+        _safeNotify();
+      }
     }
   }
 
@@ -405,6 +518,7 @@ class PlayerController extends ChangeNotifier {
     double? highDb,
     double? reverbMix,
     String? presetId,
+    bool? bypassEq,
   }) {
     _eq = _eq.copyWith(
       lowDb: lowDb,
@@ -412,12 +526,18 @@ class PlayerController extends ChangeNotifier {
       highDb: highDb,
       reverbMix: reverbMix,
       presetId: presetId,
+      bypassEq: bypassEq,
     );
     _saveEqPrefs();
     _safeNotify();
     if (currentTrack.isBuiltin) {
-      _scheduleResynth(immediate: false);
+      _scheduleResynth(immediate: bypassEq != null);
     }
+  }
+
+  /// Перемикач **«Обхід EQ (A/B)»** без втрати положення повзунків.
+  void toggleEqBypass() {
+    updateEq(bypassEq: !_eq.bypassEq);
   }
 
   void applyEqPreset(EqPreset preset) {
@@ -436,6 +556,7 @@ class PlayerController extends ChangeNotifier {
       highDb: 0.0,
       reverbMix: 0.25,
       presetId: 'flat',
+      bypassEq: false,
     );
     _saveEqPrefs();
     _safeNotify();
@@ -577,6 +698,7 @@ class PlayerController extends ChangeNotifier {
       midDb: _eq.midDb,
       highDb: _eq.highDb,
       reverbMix: _eq.reverbMix,
+      bypassEq: _eq.bypassEq,
     );
     final cached = _synthCache[req.cacheKey];
     if (cached != null) {
@@ -764,6 +886,31 @@ class PlayerController extends ChangeNotifier {
         final ext = (file.extension ?? 'audio').toUpperCase();
         final cleanTitle = file.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
         final id = 'local_${path.hashCode}';
+
+        // Витягуємо вбудовану обкладинку (ID3v2 APIC / FLAC PICTURE) у pure Dart.
+        final embeddedArt = await extractEmbeddedArtwork(path);
+
+        // Підтягуємо sidecar .lrc або кешований текст, якщо є.
+        var lyricsLines = const <String>[];
+        var syncedLines = const <LyricLine>[];
+        var lyricsSource = LyricsSource.none;
+
+        final cachedLyrics = _lyricsService.loadFromCache(_prefs, id);
+        final sidecar = cachedLyrics == null
+            ? await _lyricsService.loadSidecarLyrics(path)
+            : null;
+        final resolved = cachedLyrics ?? sidecar;
+        if (resolved != null) {
+          final parsed = resolved.parse();
+          lyricsSource = cachedLyrics != null ? LyricsSource.cache : resolved.source;
+          if (parsed.isSynced) {
+            syncedLines = parsed.lines;
+            lyricsLines = parsed.lines.map((l) => l.text).toList();
+          } else {
+            lyricsLines = parsed.lines.map((l) => l.text).toList();
+          }
+        }
+
         _tracks.add(
           KobzarTrack(
             id: id,
@@ -774,6 +921,10 @@ class PlayerController extends ChangeNotifier {
             isBuiltin: false,
             formatLabel: '$ext · Локальний файл',
             filePath: path,
+            embeddedArtwork: embeddedArt,
+            lyrics: lyricsLines,
+            syncedLyrics: syncedLines,
+            lyricsSource: lyricsSource,
             description: path,
           ),
         );
@@ -796,6 +947,162 @@ class PlayerController extends ChangeNotifier {
       _safeNotify();
     } catch (e) {
       _setError('Не вдалося імпортувати файли: $e');
+    }
+  }
+
+  /// Додає локальний трек програмно (зручно для модульних тестів та інтеграцій).
+  void addLocalTrackForTesting(KobzarTrack track) {
+    _tracks.add(track);
+    _safeNotify();
+  }
+
+  // ---------------------------------------------------------------------------
+  // КЕРУВАННЯ ОБКЛАДИНКАМИ
+  // ---------------------------------------------------------------------------
+
+  /// Вибрати власне зображення обкладинки для треку.
+  Future<void> pickCustomCoverForTrack(String trackId) async {
+    if (!_tracks.any((t) => t.id == trackId)) return;
+    try {
+      final files = await FilePicker.pickFiles(
+        dialogTitle: 'Оберіть зображення обкладинки',
+        type: FileType.custom,
+        allowedExtensions: const <String>['jpg', 'jpeg', 'png', 'webp'],
+      );
+      if (_disposed) return;
+      if (files.isEmpty) return;
+      final path = files.first.path;
+      if (path == null || path.isEmpty) return;
+      final idx = _tracks.indexWhere((t) => t.id == trackId);
+      if (idx == -1) return;
+      _tracks[idx] = _tracks[idx].copyWith(customCoverPath: path);
+      _setStatus('Обкладинку для «${_tracks[idx].title}» оновлено.');
+    } catch (e) {
+      if (_disposed) return;
+      _setError('Не вдалося вибрати обкладинку: $e');
+    }
+  }
+
+  /// Перегенерувати процедурну обкладинку (цикл стилів і новий seed).
+  void cycleProceduralCover(String trackId) {
+    final idx = _tracks.indexWhere((t) => t.id == trackId);
+    if (idx < 0) return;
+    final track = _tracks[idx];
+    final currentStyle = track.coverStyle ??
+        CoverArtStyle.values[track.title.hashCode.abs() % CoverArtStyle.values.length];
+    final nextStyle = currentStyle.next();
+    _tracks[idx] = track.copyWith(
+      clearCustomCover: true,
+      clearEmbeddedArtwork: true,
+      coverStyle: nextStyle,
+      coverSeed: track.coverSeed + 1,
+    );
+    _setStatus('Згенеровано нову обкладинку (${nextStyle.label}).');
+  }
+
+  /// Скинути власну обкладинку до вбудованої або початкового стилю.
+  Future<void> resetTrackCover(String trackId) async {
+    final initialIdx = _tracks.indexWhere((t) => t.id == trackId);
+    if (initialIdx < 0) return;
+    final initialTrack = _tracks[initialIdx];
+    final restoredEmbedded =
+        (!initialTrack.isBuiltin && initialTrack.filePath != null)
+            ? await extractEmbeddedArtwork(initialTrack.filePath!)
+            : null;
+    if (_disposed) return;
+    final idx = _tracks.indexWhere((t) => t.id == trackId);
+    if (idx == -1) return;
+    _tracks[idx] = _tracks[idx].copyWith(
+      clearCustomCover: true,
+      clearCoverStyle: true,
+      embeddedArtwork: restoredEmbedded,
+      clearEmbeddedArtwork: restoredEmbedded == null,
+      coverSeed: 0,
+    );
+    _setStatus('Обкладинку скинуто.');
+  }
+
+  // ---------------------------------------------------------------------------
+  // СИНХРОНІЗОВАНІ ТЕКСТИ (.LRC + LRCLIB)
+  // ---------------------------------------------------------------------------
+
+  /// Онлайн-пошук текстів пісні через безкоштовний відкритий LRCLIB API.
+  Future<List<LrcLibSearchResult>> searchOnlineLyrics(String query) async {
+    return _lyricsService.searchOnline(query);
+  }
+
+  /// Застосовує знайдений у LRCLIB текст до поточного треку та кешує його.
+  Future<void> applyOnlineLyrics(LrcLibSearchResult result) async {
+    if (_tracks.isEmpty) return;
+    final targetTrackId = currentTrack.id;
+    final raw = result.bestRawLyrics;
+    if (raw == null || raw.trim().isEmpty) {
+      _setError('Обраний запис не містить тексту пісні.');
+      return;
+    }
+    final parsed = parseLrc(raw);
+    final idx = _tracks.indexWhere((t) => t.id == targetTrackId);
+    if (idx == -1) return;
+    _tracks[idx] = _tracks[idx].copyWith(
+      lyrics: parsed.lines.map((l) => l.text).toList(),
+      syncedLyrics: parsed.isSynced ? parsed.lines : const <LyricLine>[],
+      lyricsSource: LyricsSource.lrclib,
+    );
+    await _lyricsService.saveToCache(
+      _prefs,
+      targetTrackId,
+      StoredLyrics(
+        rawLrc: raw,
+        source: LyricsSource.lrclib,
+        isSynced: parsed.isSynced,
+      ),
+    );
+    if (_disposed) return;
+    _setStatus(
+      parsed.isSynced
+          ? 'Застосовано синхронізований текст з LRCLIB.'
+          : 'Застосовано текст з LRCLIB.',
+    );
+  }
+
+  /// Імпортує `.lrc` або `.txt` файл тексту для поточного треку та кешує його.
+  Future<void> importLyricsFile() async {
+    if (_tracks.isEmpty) return;
+    final targetTrackId = currentTrack.id;
+    try {
+      final files = await FilePicker.pickFiles(
+        dialogTitle: 'Оберіть файл тексту (.lrc або .txt)',
+        type: FileType.custom,
+        allowedExtensions: const <String>['lrc', 'txt'],
+      );
+      if (_disposed) return;
+      if (files.isEmpty) return;
+      final path = files.first.path;
+      if (path == null || path.isEmpty) return;
+
+      final loaded = await _lyricsService.readLyricsFile(path);
+      if (_disposed) return;
+      final parsed = loaded.parse();
+      final idx = _tracks.indexWhere((t) => t.id == targetTrackId);
+      if (idx == -1) return;
+      _tracks[idx] = _tracks[idx].copyWith(
+        lyrics: parsed.lines.map((l) => l.text).toList(),
+        syncedLyrics: parsed.isSynced ? parsed.lines : const <LyricLine>[],
+        lyricsSource: LyricsSource.localLrc,
+      );
+      await _lyricsService.saveToCache(_prefs, targetTrackId, loaded);
+      if (_disposed) return;
+      _setStatus(
+        parsed.isSynced
+            ? 'Імпортовано синхронізований текст .LRC.'
+            : 'Імпортовано звичайний текст.',
+      );
+    } on LyricsServiceException catch (e) {
+      if (_disposed) return;
+      _setError(e.message);
+    } catch (e) {
+      if (_disposed) return;
+      _setError('Не вдалося імпортувати текст: $e');
     }
   }
 
@@ -911,18 +1218,23 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _synthGeneration++;
+    _previewGeneration++;
     _eqDebounceTimer?.cancel();
     _statusClearTimer?.cancel();
+    _timbreBadgeTimer?.cancel();
     for (final sub in _subscriptions) {
       sub.cancel();
     }
     _player?.dispose();
+    _previewPlayer?.dispose();
     themeModeNotifier.dispose();
     final pathsToClean = <String>{
       ..._ownedTempWavPaths,
       ?_activeTempWavPath,
+      ?_activePreviewWavPath,
     };
     _activeTempWavPath = null;
+    _activePreviewWavPath = null;
     _ownedTempWavPaths.clear();
     for (final path in pathsToClean) {
       try {

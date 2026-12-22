@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/track.dart';
 import '../theme/kobzar_theme.dart';
+import 'procedural_cover.dart';
 
 /// Плаский рядок треку з міні-еквалайзером, підтримкою улюблених і `TextScaler 2.0×`.
 class KobzarTrackRow extends StatelessWidget {
@@ -16,6 +17,9 @@ class KobzarTrackRow extends StatelessWidget {
     required this.onToggleFavorite,
     this.onRemove,
     this.onExportWav,
+    this.onPickCover,
+    this.onCycleCover,
+    this.onResetCover,
   });
 
   final KobzarTrack track;
@@ -27,6 +31,9 @@ class KobzarTrackRow extends StatelessWidget {
   final VoidCallback onToggleFavorite;
   final VoidCallback? onRemove;
   final VoidCallback? onExportWav;
+  final VoidCallback? onPickCover;
+  final VoidCallback? onCycleCover;
+  final VoidCallback? onResetCover;
 
   @override
   Widget build(BuildContext context) {
@@ -81,7 +88,7 @@ class KobzarTrackRow extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: <Widget>[
                           _TrackThumbnail(
-                            coverAsset: track.coverAsset,
+                            track: track,
                             isActive: isActive,
                             isPlaying: isPlaying,
                           ),
@@ -179,6 +186,12 @@ class KobzarTrackRow extends StatelessWidget {
                                     onToggleFavorite();
                                   case 'export':
                                     onExportWav?.call();
+                                  case 'pick_cover':
+                                    onPickCover?.call();
+                                  case 'regen_cover':
+                                    onCycleCover?.call();
+                                  case 'reset_cover':
+                                    onResetCover?.call();
                                   case 'remove':
                                     onRemove?.call();
                                 }
@@ -227,6 +240,52 @@ class KobzarTrackRow extends StatelessWidget {
                                       ],
                                     ),
                                   ),
+                                if (onPickCover != null ||
+                                    onCycleCover != null ||
+                                    onResetCover != null)
+                                  const PopupMenuDivider(),
+                                if (onPickCover != null)
+                                  const PopupMenuItem<String>(
+                                    value: 'pick_cover',
+                                    child: Row(
+                                      children: <Widget>[
+                                        Icon(Icons.image_outlined, size: 18),
+                                        SizedBox(width: 10),
+                                        Flexible(
+                                          child: Text('Змінити обкладинку…'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (onCycleCover != null)
+                                  const PopupMenuItem<String>(
+                                    value: 'regen_cover',
+                                    child: Row(
+                                      children: <Widget>[
+                                        Icon(Icons.auto_awesome_outlined, size: 18),
+                                        SizedBox(width: 10),
+                                        Flexible(
+                                          child: Text('Згенерувати іншу'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (onResetCover != null &&
+                                    (track.customCoverPath != null ||
+                                        track.coverStyle != null ||
+                                        track.coverSeed != 0))
+                                  const PopupMenuItem<String>(
+                                    value: 'reset_cover',
+                                    child: Row(
+                                      children: <Widget>[
+                                        Icon(Icons.restore_rounded, size: 18),
+                                        SizedBox(width: 10),
+                                        Flexible(
+                                          child: Text('Скинути обкладинку'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 if (!track.isBuiltin && onRemove != null)
                                   PopupMenuItem<String>(
                                     value: 'remove',
@@ -266,12 +325,12 @@ class KobzarTrackRow extends StatelessWidget {
 
 class _TrackThumbnail extends StatelessWidget {
   const _TrackThumbnail({
-    required this.coverAsset,
+    required this.track,
     required this.isActive,
     required this.isPlaying,
   });
 
-  final String? coverAsset;
+  final KobzarTrack track;
   final bool isActive;
   final bool isPlaying;
 
@@ -279,54 +338,21 @@ class _TrackThumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.kobzarColors;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (coverAsset != null)
-              Image.asset(
-                coverAsset!,
-                fit: BoxFit.cover,
-                filterQuality: FilterQuality.medium,
-                errorBuilder: (_, _, _) => _FallbackCover(colors: colors),
-              )
-            else
-              _FallbackCover(colors: colors),
-            if (isActive)
-              Container(
-                color: const Color(0xFF0B0F19).withValues(alpha: 0.56),
-                alignment: Alignment.center,
-                child: MiniEqualizer(
-                  isPlaying: isPlaying,
-                  color: colors.isDark ? colors.accentPrimary : Colors.white,
-                ),
+    return KobzarCoverArt(
+      track: track,
+      size: 44,
+      borderRadius: 8,
+      showBorder: true,
+      overlay: isActive
+          ? Container(
+              color: const Color(0xFF0B0F19).withValues(alpha: 0.56),
+              alignment: Alignment.center,
+              child: MiniEqualizer(
+                isPlaying: isPlaying,
+                color: colors.isDark ? colors.accentPrimary : Colors.white,
               ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FallbackCover extends StatelessWidget {
-  const _FallbackCover({required this.colors});
-
-  final KobzarColors colors;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: colors.bgElevated,
-      alignment: Alignment.center,
-      child: Icon(
-        Icons.music_note_rounded,
-        size: 20,
-        color: colors.textMuted,
-      ),
+            )
+          : null,
     );
   }
 }

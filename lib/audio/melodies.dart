@@ -50,7 +50,14 @@ class MelodyScore {
 
 const String kBuiltinWavFormatLabel = '44.1 kHz · 16-bit · Stereo WAV';
 
-/// Вбудовані українські мелодії з реальними партитурами та повними текстами.
+/// Допоміжний конструктор синхронізованої мітки часу від долі/такту партитури.
+LyricLine _beatLine(String melodyId, double beat, String text) {
+  final bpm = kMelodyScores[melodyId]!.bpm;
+  final ms = (beat * 60000.0 / bpm).round();
+  return LyricLine(timestamp: Duration(milliseconds: ms), text: text);
+}
+
+/// Вбудовані українські мелодії з реальними партитурами та синхронізованими текстами.
 final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
   KobzarTrack(
     id: 'shchedryk',
@@ -61,10 +68,11 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
     duration: kMelodyScores['shchedryk']!.duration,
     isBuiltin: true,
     formatLabel: kBuiltinWavFormatLabel,
-    coverAsset: 'assets/covers/night.jpg',
+    coverAsset: 'assets/covers/shchedryk.jpg',
     bpm: 138,
     timeSignature: '3/4',
     musicalKey: 'Gm',
+    lyricsSource: LyricsSource.builtin,
     description:
         'Знаменита українська щедрівка з упізнаваним чотиринотним мотивом.',
     lyrics: const <String>[
@@ -76,15 +84,22 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
       '«Вийди, вийди, господарю,',
       'Подивися на кошару,',
       'Там овечки покотились,',
-      'А ягнички народились.',
-      '',
-      'В тебе товар весь хороший,',
-      'Будеш мати мірку грошей.',
-      'Хоч не гроші, то полова,',
-      'В тебе жінка чорноброва».',
+      'А ягнички народились.»',
       '',
       'Щедрик, щедрик, щедрівочка,',
       'Прилетіла ластівочка.',
+    ],
+    syncedLyrics: <LyricLine>[
+      _beatLine('shchedryk', 0.0, 'Щедрик, щедрик, щедрівочка,'),
+      _beatLine('shchedryk', 6.0, 'Прилетіла ластівочка,'),
+      _beatLine('shchedryk', 12.0, 'Стала собі щебетати,'),
+      _beatLine('shchedryk', 18.0, 'Господаря викликати:'),
+      _beatLine('shchedryk', 24.0, '«Вийди, вийди, господарю,'),
+      _beatLine('shchedryk', 30.0, 'Подивися на кошару,'),
+      _beatLine('shchedryk', 36.0, 'Там овечки покотились,'),
+      _beatLine('shchedryk', 42.0, 'А ягнички народились.»'),
+      _beatLine('shchedryk', 48.0, 'Щедрик, щедрик, щедрівочка,'),
+      _beatLine('shchedryk', 54.0, 'Прилетіла ластівочка.'),
     ],
   ),
   KobzarTrack(
@@ -100,6 +115,7 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
     bpm: 108,
     timeSignature: '2/4',
     musicalKey: 'Em',
+    lyricsSource: LyricsSource.builtin,
     description: 'Стрілецька пісня, що стала символом незламності та єдності.',
     lyrics: const <String>[
       'Ой у лузі червона калина похилилася,',
@@ -107,15 +123,16 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
       'А ми тую червону калину підіймемо,',
       'А ми нашу славну Україну, гей-гей, розвеселимо!',
       '',
-      'Марширують наші добровольці у кривавий тан',
-      'Визволяти братів-українців з ворожих кайдан.',
-      'А ми наших братів-українців визволимо,',
+      'А ми тую червону калину підіймемо,',
       'А ми нашу славну Україну, гей-гей, розвеселимо!',
-      '',
-      'Гей, у полі ярої пшениці золотистий лан,',
-      'Розпочали стрільці українські з ворогами тан!',
-      'А ми тую ярую пшеницю ізберемо,',
-      'А ми нашу славну Україну, гей-гей, розвеселимо!',
+    ],
+    syncedLyrics: <LyricLine>[
+      _beatLine('kalyna', 0.0, 'Ой у лузі червона калина похилилася,'),
+      _beatLine('kalyna', 8.0, 'Чогось наша славна Україна зажурилася.'),
+      _beatLine('kalyna', 16.0, 'А ми тую червону калину підіймемо,'),
+      _beatLine('kalyna', 24.0, 'А ми нашу славну Україну, гей-гей, розвеселимо!'),
+      _beatLine('kalyna', 32.0, 'А ми тую червону калину підіймемо,'),
+      _beatLine('kalyna', 40.0, 'А ми нашу славну Україну, гей-гей, розвеселимо!'),
     ],
   ),
   KobzarTrack(
@@ -127,10 +144,11 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
     duration: kMelodyScores['nich']!.duration,
     isBuiltin: true,
     formatLabel: kBuiltinWavFormatLabel,
-    coverAsset: 'assets/covers/night.jpg',
+    coverAsset: 'assets/covers/nich.jpg',
     bpm: 84,
     timeSignature: '3/4',
     musicalKey: 'Am',
+    lyricsSource: LyricsSource.builtin,
     description: 'Лірична пісня-романс про тиху українську зоряну ніч.',
     lyrics: const <String>[
       'Ніч яка місячна, зоряна, ясная,',
@@ -142,11 +160,16 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
       'І над панами я пан!',
       'Глянь, моя рибонько, — срібною хвилею',
       'Стелиться в полі туман.',
-      '',
-      'Гай чарівний, ніби променем всипаний,',
-      'Чи загадався, чи спить?',
-      'Ген на березовім гаю розсипана',
-      'Срібна роса мерехтить.',
+    ],
+    syncedLyrics: <LyricLine>[
+      _beatLine('nich', 0.0, 'Ніч яка місячна, зоряна, ясная,'),
+      _beatLine('nich', 6.0, 'Видно, хоч голки збирай.'),
+      _beatLine('nich', 12.0, 'Вийди, коханая, працею зморена,'),
+      _beatLine('nich', 18.0, 'Хоч на хвилиночку в гай.'),
+      _beatLine('nich', 21.0, 'Сядемо вкупочці тут під калиною —'),
+      _beatLine('nich', 27.0, 'І над панами я пан!'),
+      _beatLine('nich', 30.0, 'Глянь, моя рибонько, — срібною хвилею'),
+      _beatLine('nich', 36.0, 'Стелиться в полі туман.'),
     ],
   ),
   KobzarTrack(
@@ -158,10 +181,11 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
     duration: kMelodyScores['kozak']!.duration,
     isBuiltin: true,
     formatLabel: kBuiltinWavFormatLabel,
-    coverAsset: 'assets/covers/steppe.jpg',
+    coverAsset: 'assets/covers/kozak.jpg',
     bpm: 104,
     timeSignature: '2/4',
     musicalKey: 'Am',
+    lyricsSource: LyricsSource.builtin,
     description: 'Класична козацька дума-романс про прощання перед далеким походом.',
     lyrics: const <String>[
       'Їхав козак за Дунай,',
@@ -179,6 +203,20 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
       'Мене з війни із славою',
       'К собі ожидай!»',
     ],
+    syncedLyrics: <LyricLine>[
+      _beatLine('kozak', 0.0, 'Їхав козак за Дунай,'),
+      _beatLine('kozak', 4.0, 'Сказав: «Дівчино, прощай!'),
+      _beatLine('kozak', 8.0, 'Ти, конику вороненький,'),
+      _beatLine('kozak', 12.0, 'Неси та гуляй!»'),
+      _beatLine('kozak', 16.0, '«Постій, постій, козаче,'),
+      _beatLine('kozak', 20.0, 'Твоя дівчина плаче!'),
+      _beatLine('kozak', 24.0, 'З ким ти мене покидаєш,'),
+      _beatLine('kozak', 28.0, 'Тільки подумай!»'),
+      _beatLine('kozak', 32.0, '«Білих ручок не ламай,'),
+      _beatLine('kozak', 36.0, 'Ясних очей не стирай,'),
+      _beatLine('kozak', 40.0, 'Мене з війни із славою'),
+      _beatLine('kozak', 44.0, 'К собі ожидай!»'),
+    ],
   ),
   KobzarTrack(
     id: 'pidmanula',
@@ -189,10 +227,11 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
     duration: kMelodyScores['pidmanula']!.duration,
     isBuiltin: true,
     formatLabel: kBuiltinWavFormatLabel,
-    coverAsset: 'assets/covers/kalyna.jpg',
+    coverAsset: 'assets/covers/pidmanula.jpg',
     bpm: 126,
     timeSignature: '2/4',
     musicalKey: 'Dm',
+    lyricsSource: LyricsSource.builtin,
     description: 'Жартівлива народна пісня у жвавому танцювальному темпі.',
     lyrics: const <String>[
       'Ти казала в понеділок',
@@ -209,11 +248,20 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
       'Поцілуєш разів сорок.',
       'Я прийшов, тебе нема —',
       'Підманула-підвела!',
-      '',
-      'Ти казала у середу',
-      'Підем разом по череду.',
-      'Я прийшов, тебе нема —',
-      'Підманула-підвела!',
+    ],
+    syncedLyrics: <LyricLine>[
+      _beatLine('pidmanula', 0.0, 'Ти казала в понеділок'),
+      _beatLine('pidmanula', 4.0, 'Підем разом по барвінок.'),
+      _beatLine('pidmanula', 8.0, 'Я прийшов, тебе нема —'),
+      _beatLine('pidmanula', 12.0, 'Підманула-підвела!'),
+      _beatLine('pidmanula', 16.0, 'Ти ж мене підманула,'),
+      _beatLine('pidmanula', 20.0, 'Ти ж мене підвела,'),
+      _beatLine('pidmanula', 24.0, 'Ти ж мене, молодого,'),
+      _beatLine('pidmanula', 28.0, 'З ума-розуму звела!'),
+      _beatLine('pidmanula', 32.0, 'Ти казала у вівторок'),
+      _beatLine('pidmanula', 36.0, 'Поцілуєш разів сорок.'),
+      _beatLine('pidmanula', 40.0, 'Я прийшов, тебе нема —'),
+      _beatLine('pidmanula', 44.0, 'Підманула-підвела!'),
     ],
   ),
   KobzarTrack(
@@ -225,10 +273,11 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
     duration: kMelodyScores['rozpryahaite']!.duration,
     isBuiltin: true,
     formatLabel: kBuiltinWavFormatLabel,
-    coverAsset: 'assets/covers/steppe.jpg',
+    coverAsset: 'assets/covers/rozpriahaite.jpg',
     bpm: 118,
     timeSignature: '4/4',
     musicalKey: 'Em',
+    lyricsSource: LyricsSource.builtin,
     description: 'Широка степова пісня про козацький привал і кохання.',
     lyrics: const <String>[
       'Розпрягайте, хлопці, коней',
@@ -245,6 +294,20 @@ final List<KobzarTrack> kBuiltinTracks = <KobzarTrack>[
       'В сад зелений воду брать,',
       'А за нею козаченько',
       'Веде коня напувать.',
+    ],
+    syncedLyrics: <LyricLine>[
+      _beatLine('rozpryahaite', 0.0, 'Розпрягайте, хлопці, коней'),
+      _beatLine('rozpryahaite', 4.0, 'Та й лягайте спочивать,'),
+      _beatLine('rozpryahaite', 8.0, 'А я піду в сад зелений'),
+      _beatLine('rozpryahaite', 12.0, 'В сад криниченьку копать.'),
+      _beatLine('rozpryahaite', 16.0, 'Копав, копав криниченьку'),
+      _beatLine('rozpryahaite', 20.0, 'У зеленому саду.'),
+      _beatLine('rozpryahaite', 24.0, 'Чи не вийде дівчинонька'),
+      _beatLine('rozpryahaite', 28.0, 'Рано-вранці по воду?'),
+      _beatLine('rozpryahaite', 32.0, 'Вийшла, вийшла дівчинонька'),
+      _beatLine('rozpryahaite', 36.0, 'В сад зелений воду брать,'),
+      _beatLine('rozpryahaite', 40.0, 'А за нею козаченько'),
+      _beatLine('rozpryahaite', 44.0, 'Веде коня напувать.'),
     ],
   ),
 ];

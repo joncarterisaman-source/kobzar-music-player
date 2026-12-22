@@ -39,6 +39,7 @@ class SynthRequest {
     required this.midDb,
     required this.highDb,
     required this.reverbMix,
+    this.bypassEq = false,
     this.tailSeconds = 1.6,
   });
 
@@ -48,15 +49,23 @@ class SynthRequest {
   final double midDb;
   final double highDb;
   final double reverbMix;
+  final bool bypassEq;
   final double tailSeconds;
 
+  double get effectiveLowDb => bypassEq ? 0.0 : lowDb;
+  double get effectiveMidDb => bypassEq ? 0.0 : midDb;
+  double get effectiveHighDb => bypassEq ? 0.0 : highDb;
+
   String get cacheKey =>
-      '$melodyId|${timbre.id}|${lowDb.toStringAsFixed(1)}|'
-      '${midDb.toStringAsFixed(1)}|${highDb.toStringAsFixed(1)}|'
+      '$melodyId|${timbre.id}|${effectiveLowDb.toStringAsFixed(1)}|'
+      '${effectiveMidDb.toStringAsFixed(1)}|${effectiveHighDb.toStringAsFixed(1)}|'
       '${reverbMix.toStringAsFixed(2)}';
 }
 
-/// Результат синтезу: WAV-байти, виміряні характеристики та кадри візуалізатора.
+/// Псевдонім типу результату синтезу для сумісності модулів калібрування.
+typedef DspRenderResult = SynthResult;
+
+/// Результат синтезу: WAV-байти, виміряні характеристики калібрування та кадри візуалізатора.
 class SynthResult {
   const SynthResult({
     required this.wavBytes,
@@ -66,6 +75,7 @@ class SynthResult {
     required this.frameDurationMs,
     required this.spectrumFrames,
     required this.waveformFrames,
+    this.limiterEngaged = false,
   });
 
   final Uint8List wavBytes;
@@ -76,8 +86,23 @@ class SynthResult {
   final List<Float32List> spectrumFrames;
   final List<Float32List> waveformFrames;
 
-  double get rmsDb => rms > 1e-6 ? 20.0 * math.log(rms) / math.ln10 : -96.0;
-  double get peakDb => peak > 1e-6 ? 20.0 * math.log(peak) / math.ln10 : -96.0;
+  /// Чи спрацював м'який лімітер або захисне масштабування піку під час рендеру.
+  final bool limiterEngaged;
+
+  double get rmsDbfs =>
+      rms.isFinite && rms > 1e-6 ? 20.0 * math.log(rms) / math.ln10 : -96.0;
+  double get peakDbfs =>
+      peak.isFinite && peak > 1e-6 ? 20.0 * math.log(peak) / math.ln10 : -96.0;
+
+  /// Крест-фактор (`Peak - RMS`) у дБ.
+  double get crestFactorDb => (peakDbfs - rmsDbfs).clamp(0.0, 96.0).toDouble();
+
+  /// Запас до цифрового кліпінгу (`0 dBFS - Peak`) у дБ.
+  double get headroomDb => math.max(0.0, -peakDbfs);
+
+  /// Псевдоніми для зворотної сумісності.
+  double get rmsDb => rmsDbfs;
+  double get peakDb => peakDbfs;
 }
 
 /// Біквадратний IIR-фільтр (Direct Form II Transposed, Audio EQ Cookbook).
@@ -209,6 +234,36 @@ class BiquadFilter {
     return _safeFromCoeffs(b0, b1, b2, a0, a1, a2);
   }
 
+  /// Точна аналітична АЧХ `20 * log10(|H(e^{jω})|)` у дБ на частоті [freqHz].
+  double magnitudeDbAt(double freqHz, {double sampleRate = 44100.0}) {
+    if (!freqHz.isFinite || freqHz <= 0.0 || !sampleRate.isFinite || sampleRate <= 0.0) {
+      return 0.0;
+    }
+    final nyquist = sampleRate * 0.5;
+    final clampedFreq = freqHz.clamp(1.0, nyquist * 0.999).toDouble();
+    final w = 2.0 * math.pi * clampedFreq / sampleRate;
+    final cosW = math.cos(w);
+    final sinW = math.sin(w);
+    final cos2W = math.cos(2.0 * w);
+    final sin2W = math.sin(2.0 * w);
+
+    final numRe = _b0 + _b1 * cosW + _b2 * cos2W;
+    final numIm = -_b1 * sinW - _b2 * sin2W;
+    final denRe = 1.0 + _a1 * cosW + _a2 * cos2W;
+    final denIm = -_a1 * sinW - _a2 * sin2W;
+
+    final numMagSq = numRe * numRe + numIm * numIm;
+    final denMagSq = denRe * denRe + denIm * denIm;
+    if (!denMagSq.isFinite || denMagSq < 1e-18) {
+      return 0.0;
+    }
+    final magSq = numMagSq / denMagSq;
+    if (!magSq.isFinite || magSq < 1e-12) {
+      return -120.0;
+    }
+    return 10.0 * math.log(magSq) / math.ln10;
+  }
+
   @pragma('vm:prefer-inline')
   double process(double x) {
     final safeX = x.isFinite ? x : 0.0;
@@ -217,6 +272,44 @@ class BiquadFilter {
     _z2 = _b2 * safeX - _a2 * y;
     return y.isFinite ? y : 0.0;
   }
+}
+
+/// Обчислює точну сумарну аналітичну АЧХ 3-смугового EQ (у дБ) на частоті [freqHz]
+/// із тих самих коефіцієнтів RBJ, що й аудіообробка.
+double eqMagnitudeResponseDb(
+  EqSettings eq,
+  double freqHz, {
+  double sampleRate = 44100.0,
+}) {
+  if (eq.bypassEq) return 0.0;
+  final safeLow = eq.lowDb.isFinite ? eq.lowDb.clamp(-12.0, 12.0).toDouble() : 0.0;
+  final safeMid = eq.midDb.isFinite ? eq.midDb.clamp(-12.0, 12.0).toDouble() : 0.0;
+  final safeHigh = eq.highDb.isFinite ? eq.highDb.clamp(-12.0, 12.0).toDouble() : 0.0;
+
+  var totalDb = 0.0;
+  if (safeLow.abs() >= 0.05) {
+    totalDb += BiquadFilter.lowShelf(
+      sampleRate: sampleRate,
+      freqHz: 120.0,
+      gainDb: safeLow,
+    ).magnitudeDbAt(freqHz, sampleRate: sampleRate);
+  }
+  if (safeMid.abs() >= 0.05) {
+    totalDb += BiquadFilter.peaking(
+      sampleRate: sampleRate,
+      freqHz: 1000.0,
+      gainDb: safeMid,
+      q: 1.0,
+    ).magnitudeDbAt(freqHz, sampleRate: sampleRate);
+  }
+  if (safeHigh.abs() >= 0.05) {
+    totalDb += BiquadFilter.highShelf(
+      sampleRate: sampleRate,
+      freqHz: 6000.0,
+      gainDb: safeHigh,
+    ).magnitudeDbAt(freqHz, sampleRate: sampleRate);
+  }
+  return totalDb.isFinite ? totalDb : 0.0;
 }
 
 class _CombFilter {
@@ -534,21 +627,22 @@ SynthResult synthesizeMelody(SynthRequest request) {
   // 1) Стерео-реверберація Шрьодера
   applyStereoReverb(left: left, right: right, mix: request.reverbMix);
 
-  // 2) Реальний 3-смуговий biquad EQ (120 Гц / 1 кГц / 6 кГц)
+  // 2) Реальний 3-смуговий biquad EQ (120 Гц / 1 кГц / 6 кГц) з підтримкою A/B байпасу
   applyThreeBandEq(
     left: left,
     right: right,
-    lowDb: request.lowDb,
-    midDb: request.midDb,
-    highDb: request.highDb,
+    lowDb: request.effectiveLowDb,
+    midDb: request.effectiveMidDb,
+    highDb: request.effectiveHighDb,
   );
 
-  // 3) Плавний fade-out у кінці + м'який лімітер + вимірювання RMS/Peak
+  // 3) Плавний fade-out у кінці + м'який лімітер + вимірювання RMS/Peak/Limiter
   final fadeOutSamples = math.min(totalSamples ~/ 8, (kSampleRate * 0.45).round());
   final fadeInSamples = math.min(totalSamples ~/ 16, (kSampleRate * 0.025).round());
 
   var sumSq = 0.0;
   var peak = 0.0;
+  var limiterEngaged = false;
 
   for (var i = 0; i < totalSamples; i++) {
     var env = 1.0;
@@ -557,8 +651,13 @@ SynthResult synthesizeMelody(SynthRequest request) {
     } else if (i > totalSamples - fadeOutSamples) {
       env = (totalSamples - i) / fadeOutSamples;
     }
-    final l = _softLimit(left[i] * env);
-    final r = _softLimit(right[i] * env);
+    final rawL = left[i] * env;
+    final rawR = right[i] * env;
+    if (rawL.abs() > 0.78 || rawR.abs() > 0.78) {
+      limiterEngaged = true;
+    }
+    final l = _softLimit(rawL);
+    final r = _softLimit(rawR);
     left[i] = l;
     right[i] = r;
     sumSq += l * l + r * r;
@@ -570,6 +669,7 @@ SynthResult synthesizeMelody(SynthRequest request) {
 
   // Гарантований захист від кліпінгу (Peak <= 0.94)
   if (peak > 0.94) {
+    limiterEngaged = true;
     final scale = 0.92 / peak;
     for (var i = 0; i < totalSamples; i++) {
       left[i] *= scale;
@@ -672,7 +772,76 @@ SynthResult synthesizeMelody(SynthRequest request) {
     frameDurationMs: frameDurationMs,
     spectrumFrames: spectrumFrames,
     waveformFrames: waveformFrames,
+    limiterEngaged: limiterEngaged,
   );
+}
+
+/// Швидко синтезує короткий (0.85 с) арпеджіо-акорд `Gm` у вибраному тембрі
+/// для миттєвого прослуховування характеру інструмента.
+Uint8List renderTimbrePreviewWav(TimbreType timbre) {
+  const durationSec = 0.85;
+  final totalSamples = (durationSec * kSampleRate).ceil();
+  final left = Float64List(totalSamples);
+  final right = Float64List(totalSamples);
+  final rng = math.Random(101 + timbre.index);
+
+  // Гарний арпеджіо-акорд Gm: G3, Bb3, D4, G4 (з підсиленням сольної верхньої ноти)
+  final notes = <(double startSec, double durSec, int midi, double vel, double pan, VoiceRole role)>[
+    (0.00, 0.72, 55, 0.65, -0.35, VoiceRole.bass),
+    (0.11, 0.62, 58, 0.62, -0.15, VoiceRole.harmony),
+    (0.22, 0.56, 62, 0.66, 0.12, VoiceRole.harmony),
+    (0.33, 0.50, 67, 0.82, 0.25, VoiceRole.melody),
+  ];
+
+  for (final n in notes) {
+    final freqHz = 440.0 * math.pow(2.0, (n.$3 - 69) / 12.0);
+    _renderTonalNote(
+      left: left,
+      right: right,
+      startIdx: (n.$1 * kSampleRate).round(),
+      durSec: n.$2,
+      freqHz: freqHz,
+      velocity: n.$4,
+      pan: n.$5,
+      role: n.$6,
+      timbre: timbre,
+      rng: rng,
+    );
+  }
+
+  for (var i = 0; i < totalSamples; i++) {
+    left[i] *= 0.72;
+    right[i] *= 0.72;
+  }
+
+  applyStereoReverb(left: left, right: right, mix: 0.22);
+
+  final fadeInSamples = (kSampleRate * 0.015).round();
+  final fadeOutSamples = (kSampleRate * 0.16).round();
+  var peak = 0.0;
+  for (var i = 0; i < totalSamples; i++) {
+    var env = 1.0;
+    if (i < fadeInSamples) {
+      env = i / fadeInSamples;
+    } else if (i > totalSamples - fadeOutSamples) {
+      env = (totalSamples - i) / fadeOutSamples;
+    }
+    final l = _softLimit(left[i] * env);
+    final r = _softLimit(right[i] * env);
+    left[i] = l;
+    right[i] = r;
+    final maxAbs = math.max(l.abs(), r.abs());
+    if (maxAbs > peak) peak = maxAbs;
+  }
+  if (peak > 0.92) {
+    final scale = 0.90 / peak;
+    for (var i = 0; i < totalSamples; i++) {
+      left[i] *= scale;
+      right[i] *= scale;
+    }
+  }
+
+  return encodePcm16StereoWav(left, right);
 }
 
 void _renderTonalNote({

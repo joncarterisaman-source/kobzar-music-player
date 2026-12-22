@@ -17,7 +17,7 @@ DESKTOP_FILE="${PROJECT_ROOT}/packaging/kobzar.desktop"
 DIST_DIR="${PROJECT_ROOT}/dist"
 
 # Читаємо версію з pubspec.yaml (без +build суфікса)
-VERSION="1.0.0"
+VERSION="1.1.0"
 if [[ -f "${PUBSPEC_FILE}" ]]; then
   RAW_VERSION="$(sed -nE 's/^version:[[:space:]]*([^[:space:]+]+).*/\1/p' "${PUBSPEC_FILE}" | head -n 1)"
   if [[ -n "${RAW_VERSION}" ]]; then

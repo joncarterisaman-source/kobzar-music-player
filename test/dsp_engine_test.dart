@@ -344,5 +344,144 @@ void main() {
       expect(dryTail, equals(0.0));
       expect(wetTail, greaterThan(0.01));
     });
+
+    test('аналітична АЧХ magnitudeDbAt та eqMagnitudeResponseDb збігаються з RBJ-фільтрами', () {
+      final lowBoost = BiquadFilter.lowShelf(
+        sampleRate: 44100,
+        freqHz: 120,
+        gainDb: 9.0,
+      );
+      expect(lowBoost.magnitudeDbAt(30), closeTo(9.0, 0.35));
+      expect(lowBoost.magnitudeDbAt(10000), closeTo(0.0, 0.15));
+
+      final midPeak = BiquadFilter.peaking(
+        sampleRate: 44100,
+        freqHz: 1000,
+        gainDb: -6.0,
+        q: 1.0,
+      );
+      expect(midPeak.magnitudeDbAt(1000), closeTo(-6.0, 0.05));
+      expect(midPeak.magnitudeDbAt(60), closeTo(0.0, 0.15));
+
+      final highShelf = BiquadFilter.highShelf(
+        sampleRate: 44100,
+        freqHz: 6000,
+        gainDb: 6.0,
+      );
+      expect(highShelf.magnitudeDbAt(16000), closeTo(6.0, 0.35));
+      expect(highShelf.magnitudeDbAt(120), closeTo(0.0, 0.1));
+
+      const eq = EqSettings(lowDb: 7.0, midDb: -1.0, highDb: 3.0);
+      expect(eqMagnitudeResponseDb(eq, 40), greaterThan(5.5));
+      expect(eqMagnitudeResponseDb(eq, 1000), lessThan(0.0));
+      expect(eqMagnitudeResponseDb(eq, 15000), greaterThan(2.0));
+
+      // A/B обхід EQ дає рівно 0 дБ по всьому спектру
+      final bypassed = eq.copyWith(bypassEq: true);
+      expect(eqMagnitudeResponseDb(bypassed, 40), equals(0.0));
+      expect(eqMagnitudeResponseDb(bypassed, 1000), equals(0.0));
+      expect(eqMagnitudeResponseDb(bypassed, 15000), equals(0.0));
+      // Положення повзунків зберігається
+      expect(bypassed.lowDb, equals(7.0));
+      expect(bypassed.midDb, equals(-1.0));
+      expect(bypassed.highDb, equals(3.0));
+    });
+
+    test('телеметрія калібрування (peakDbfs, rmsDbfs, crestFactor, headroom, limiter)', () {
+      final clean = synthesizeMelody(
+        const SynthRequest(
+          melodyId: 'nich',
+          timbre: TimbreType.sopilka,
+          lowDb: 0,
+          midDb: 0,
+          highDb: 0,
+          reverbMix: 0.15,
+          tailSeconds: 0.3,
+        ),
+      );
+      expect(clean.peakDbfs, lessThan(0.0));
+      expect(clean.rmsDbfs, lessThan(clean.peakDbfs));
+      expect(
+        clean.crestFactorDb,
+        closeTo(clean.peakDbfs - clean.rmsDbfs, 0.01),
+      );
+      expect(clean.headroomDb, closeTo(-clean.peakDbfs, 0.01));
+
+      // З екстремальним +12/+12/+12 дБ підсиленням запас до кліпінгу лишається безпечним,
+      // а RMS реально зростає порівняно з плоским сигналом
+      final flatCheck = synthesizeMelody(
+        const SynthRequest(
+          melodyId: 'kalyna',
+          timbre: TimbreType.piano,
+          lowDb: 0,
+          midDb: 0,
+          highDb: 0,
+          reverbMix: 0.2,
+          tailSeconds: 0.2,
+        ),
+      );
+      final boostedCheck = synthesizeMelody(
+        const SynthRequest(
+          melodyId: 'kalyna',
+          timbre: TimbreType.piano,
+          lowDb: 12,
+          midDb: 12,
+          highDb: 12,
+          reverbMix: 0.2,
+          tailSeconds: 0.2,
+        ),
+      );
+      expect(boostedCheck.headroomDb, greaterThan(0.4));
+      expect(boostedCheck.peakDbfs, lessThanOrEqualTo(-0.4));
+      expect(boostedCheck.rmsDbfs, greaterThan(flatCheck.rmsDbfs + 2.0));
+      expect(boostedCheck.limiterEngaged, equals(boostedCheck.peak > 0.78));
+
+      // bypassEq у SynthRequest дає точно такий самий WAV, як плоский EQ
+      final flat = synthesizeMelody(
+        const SynthRequest(
+          melodyId: 'shchedryk',
+          timbre: TimbreType.bandura,
+          lowDb: 0,
+          midDb: 0,
+          highDb: 0,
+          reverbMix: 0.2,
+          tailSeconds: 0.2,
+        ),
+      );
+      final bypassed = synthesizeMelody(
+        const SynthRequest(
+          melodyId: 'shchedryk',
+          timbre: TimbreType.bandura,
+          lowDb: 12,
+          midDb: -12,
+          highDb: 9,
+          reverbMix: 0.2,
+          bypassEq: true,
+          tailSeconds: 0.2,
+        ),
+      );
+      expect(bypassed.wavBytes, equals(flat.wavBytes));
+    });
+
+    test('renderTimbrePreviewWav генерує валідний 0.85с WAV, різний для 3 тембрів', () {
+      final b = renderTimbrePreviewWav(TimbreType.bandura);
+      final s = renderTimbrePreviewWav(TimbreType.sopilka);
+      final p = renderTimbrePreviewWav(TimbreType.piano);
+
+      for (final wav in <Uint8List>[b, s, p]) {
+        expect(_readAscii(wav, 0, 4), 'RIFF');
+        expect(_readAscii(wav, 8, 4), 'WAVE');
+        final view = ByteData.sublistView(wav);
+        expect(view.getUint16(22, Endian.little), 2);
+        expect(view.getUint32(24, Endian.little), 44100);
+        expect(view.getUint16(34, Endian.little), 16);
+        final dataSize = view.getUint32(40, Endian.little);
+        final seconds = dataSize / 176400.0;
+        expect(seconds, closeTo(0.85, 0.02));
+      }
+      expect(b, isNot(equals(s)));
+      expect(b, isNot(equals(p)));
+      expect(s, isNot(equals(p)));
+    });
   });
 }

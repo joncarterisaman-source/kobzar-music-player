@@ -23,9 +23,10 @@
 
 | Платформа | Артефакт | Статус у поточній збірці |
 |---|---|---|
-| **Linux (x86_64)** | `dist/kobzar_1.0.0_amd64.deb` + `dist/kobzar-1.0.0-linux-x64.tar.gz` | Нативно зібрано у Linux VM (`GTK 3` + `GStreamer`) |
-| **Android (ARM/x64)** | `dist/kobzar-1.0.0-android.apk` | Нативно зібрано у Linux VM (Android SDK 35/36, OpenJDK 21, debug-підпис v2) |
-| **Windows (x64)** | Повний Flutter-проєкт `windows/` + `packaging/kobzar.iss` (Inno Setup) + `.github/workflows/build.yml` | Готовий до компіляції `.exe` / `Kobzar-Setup-1.0.0.exe` на Windows або в GitHub Actions (`windows-latest`) — сама VM працює на Linux |
+| **iPhone / iPad (iOS 15+, iPhone 11)** | `kobzar-1.2.0-ios-unsigned.ipa` | Збирається на `macos-latest` у GitHub Actions (непідписаний IPA → Sideloadly / AltStore / Xcode) |
+| **Linux (x86_64)** | `kobzar_1.2.0_amd64.deb` + `kobzar-1.2.0-linux-x64.tar.gz` | Нативно зібрано (`GTK 3` + `GStreamer`) |
+| **Android (ARM/x64)** | `kobzar-1.2.0-android.apk` | Нативно зібрано (Android SDK 35/36, OpenJDK 21, debug-підпис v2) |
+| **Windows (x64)** | `Kobzar-Setup-1.2.0.exe` + `kobzar-1.2.0-windows-x64.zip` | Автоматично збирається у GitHub Actions (`windows-latest` + Inno Setup) |
 
 Детальні покрокові інструкції встановлення для всіх 3 ОС дивіться у [USER_GUIDE_UK.md](USER_GUIDE_UK.md).
 

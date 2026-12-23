@@ -48,7 +48,26 @@ sudo apt remove kobzar
   flutter pub get
   flutter build windows --release
   ```
-  Готовий додаток буде у папці `build\windows\x64\runner\Release\kobzar.exe`. За бажанням запустіть `packaging\kobzar.iss` у **Inno Setup**, щоб отримати інсталятор `Kobzar-Setup-1.0.0.exe`.
+  Готовий додаток буде у папці `build\windows\x64\runner\Release\kobzar.exe`. За бажанням запустіть `packaging\kobzar.iss` у **Inno Setup**, щоб отримати інсталятор `Kobzar-Setup-1.2.0.exe`.
+
+---
+
+### iPhone / iPad (оптимізовано для iPhone 11, iOS 15+)
+
+На відміну від Android, Apple не дозволяє напряму встановлювати `.ipa` із браузера без підпису Apple Developer. У **GitHub Actions** (`macos-latest`) автоматично збирається готовий непідписаний файл **`kobzar-1.2.0-ios-unsigned.ipa`** — його можна безкоштовно встановити на власний **iPhone 11** через звичайний Apple ID:
+
+1. Завантажте **`kobzar-1.2.0-ios-unsigned.ipa`** зі сторінки [GitHub Releases](https://github.com/joncarterisaman-source/kobzar-music-player/releases).
+2. На комп'ютері (Windows або macOS) встановіть безкоштовний **Sideloadly** (або **AltStore**).
+3. Підключіть **iPhone 11** кабелем, перетягніть `kobzar-1.2.0-ios-unsigned.ipa` у Sideloadly, введіть свій Apple ID (для підпису сертифіката розробника на 7 днів) і натисніть **Start**.
+4. На iPhone 11 відкрийте **Параметри → Загальні → VPN та керування пристроями** → натисніть ваш Apple ID → **«Довіряти»**.
+5. На iOS 16+ також увімкніть **Параметри → Конфіденційність і безпека → Режим розробника** (телефон перезавантажиться один раз).
+6. Запустіть **«Кобзар»**!
+
+**Особливості для iPhone 11:**
+- Враховано екран **`414 × 896 pt` (`@2x`)**, верхній виріз (**`48 pt`**) та нижню смугу Home Indicator (**`34 pt`**) у портретному й альбомному режимах.
+- Увімкнено фонове відтворення (`UIBackgroundModes: audio` + `AVAudioSessionCategory.playback`): музика не вимикається, коли перемикач звуку переведено в беззвучний режим або екран заблоковано.
+- Підтримується папка **Файли → На моєму iPhone → Кобзар** (`UIFileSharingEnabled`): можна копіювати власні `.mp3`, `.wav`, `.flac`, `.ogg`, `.lrc` через Finder/AirDrop.
+- Для постійного встановлення без перепідпису кожні 7 днів потрібен платний обліковий запис Apple Developer (\$99/рік) або Xcode / TestFlight.
 
 ---
 

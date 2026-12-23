@@ -5,15 +5,26 @@ import 'package:material_ui/material_ui.dart';
 
 Future<void> _setSurfaceSize(
   WidgetTester tester,
-  Size size, {
+  Size logicalSize, {
   double textScale = 1.0,
+  double dpr = 1.0,
+  FakeViewPadding? padding,
 }) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1.0;
+  tester.view.devicePixelRatio = dpr;
+  tester.view.physicalSize = Size(
+    logicalSize.width * dpr,
+    logicalSize.height * dpr,
+  );
+  if (padding != null) {
+    tester.view.padding = padding;
+    tester.view.viewPadding = padding;
+  }
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(() {
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
+    tester.view.resetPadding();
+    tester.view.resetViewPadding();
     tester.platformDispatcher.clearTextScaleFactorTestValue();
   });
 }
@@ -195,6 +206,86 @@ void main() {
       WidgetTester tester,
     ) async {
       await _setSurfaceSize(tester, const Size(740, 360));
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KobzarApp(controller: controller, autoInit: false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Список'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPhone 11 Portrait 414x896 (@2x, notch 48pt, home 34pt): усі вкладки без overflow', (
+      WidgetTester tester,
+    ) async {
+      await _setSurfaceSize(
+        tester,
+        const Size(414, 896),
+        dpr: 2.0,
+        padding: const FakeViewPadding(top: 96, bottom: 68),
+      );
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KobzarApp(controller: controller, autoInit: false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Щедрик'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Список'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ой у лузі червона калина'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Текст'));
+      await tester.pumpAndSettle();
+      expect(find.text('Знайти текст'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Звук'));
+      await tester.pumpAndSettle();
+      expect(find.text('Бандура'), findsWidgets);
+      expect(find.text('Обхід EQ (A/B)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPhone 11 Portrait 414x896 з Dynamic Type 1.5x: без overflow', (
+      WidgetTester tester,
+    ) async {
+      await _setSurfaceSize(
+        tester,
+        const Size(414, 896),
+        dpr: 2.0,
+        textScale: 1.5,
+        padding: const FakeViewPadding(top: 96, bottom: 68),
+      );
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KobzarApp(controller: controller, autoInit: false),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Звук'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPhone 11 Landscape 896x414 (@2x, бічний notch 48pt): без overflow', (
+      WidgetTester tester,
+    ) async {
+      await _setSurfaceSize(
+        tester,
+        const Size(896, 414),
+        dpr: 2.0,
+        padding: const FakeViewPadding(left: 96, right: 96, bottom: 42),
+      );
       final controller = PlayerController(enableAudioBackend: false);
       addTearDown(controller.dispose);
 

@@ -1,5 +1,16 @@
 # Журнал змін (Changelog)
 
+## [1.2.0] — 2026-12-23
+
+### Додано — iPhone / iOS (оптимізовано для iPhone 11)
+- Створено нативний проєкт `ios/` (`IPHONEOS_DEPLOYMENT_TARGET = 15.0`, `CFBundleDisplayName = Кобзар`, українська локалізація).
+- Налаштовано фонове відтворення й роботу з увімкненим перемикачем беззвучного режиму: `UIBackgroundModes: [audio]` в `Info.plist`, `AVAudioSession.setCategory(.playback)` в `AppDelegate.swift` та `AudioContextIOS(category: AVAudioSessionCategory.playback)` у `PlayerController`.
+- Додано підтримку **Файли → На моєму iPhone → Кобзар** (`UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`) та українські описи дозволів (`NSPhotoLibraryUsageDescription`, `NSAppleMusicUsageDescription`).
+- Згенеровано всі 15 непрозорих RGB PNG іконок у `ios/Runner/Assets.xcassets/AppIcon.appiconset/` (без alpha-каналу, згідно з вимогами Apple).
+- Оновлено `web/index.html` і `web/manifest.json` (`viewport-fit=cover`, `apple-mobile-web-app-title="Кобзар"`, темний фон `#0B0F19`) для Safari PWA на iPhone 11.
+- Додано автоматичну macOS-збірку **`build-ios`** у `.github/workflows/build.yml` (`flutter build ios --release --no-codesign` → `kobzar-1.2.0-ios-unsigned.ipa`) з автопублікацією у GitHub Release.
+- Додано 3 адаптивні віджет-тести спеціально під **iPhone 11** (`414×896 @2x` з вирізом `48pt` і `34pt`, `Dynamic Type 1.5×`, landscape `896×414` із бічним вирізом `48pt`).
+
 ## [1.1.0] — 2026-12-22
 
 ### Додано

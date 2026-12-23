@@ -234,6 +234,18 @@ class PlayerController extends ChangeNotifier {
 
     if (enableAudioBackend && _player != null) {
       try {
+        await AudioPlayer.global.setAudioContext(
+          AudioContext(
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.playback,
+              options: const <AVAudioSessionOptions>{},
+            ),
+          ),
+        );
+      } catch (_) {
+        // На платформах, які не підтримують AudioContextIOS, ігноруємо.
+      }
+      try {
         await _player!.setVolume(_volume);
         await _player!.setReleaseMode(ReleaseMode.stop);
       } catch (e) {

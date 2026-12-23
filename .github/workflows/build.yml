@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: '1.1.0'
+  APP_VERSION: '1.2.0'
 
 jobs:
   test:
@@ -211,10 +211,50 @@ jobs:
             dist/Kobzar-Setup-*.exe
           if-no-files-found: error
 
+  build-ios:
+    name: Build iOS (unsigned .ipa for iPhone)
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show Xcode and Flutter versions
+        run: |
+          xcodebuild -version
+          flutter --version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS release (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p dist Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -rq "dist/kobzar-${APP_VERSION}-ios-unsigned.ipa" Payload
+          rm -rf Payload
+          ls -lh dist/
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kobzar-ios-ipa
+          path: dist/kobzar-*-ios-unsigned.ipa
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-android, build-windows]
+    needs: [build-linux, build-android, build-windows, build-ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -235,7 +275,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: "Кобзар ${{ github.ref_name }} — Linux, Android, Windows"
+          name: "Кобзар ${{ github.ref_name }} — Linux, Android, Windows, iPhone"
           draft: false
           prerelease: false
           generate_release_notes: true
@@ -243,15 +283,16 @@ jobs:
             Кросплатформний український музичний плеєр **«Кобзар»** (Flutter 3.50 / pure-Dart DSP).
 
             ### Файли для завантаження
+            - **iPhone / iPad (iOS 15+, оптимізовано під iPhone 11):** `kobzar-*-ios-unsigned.ipa` *(непідписаний IPA — встановлюється безкоштовно через **Sideloadly**, **AltStore** або підписується в Xcode)*
+            - **Android (APK):** `kobzar-*-android.apk` (debug-підпис для ручного встановлення)
+            - **Windows (installer):** `Kobzar-Setup-*.exe`
+            - **Windows (portable):** `kobzar-*-windows-x64.zip`
             - **Linux (Ubuntu/Debian):** `kobzar_*.deb` (`sudo apt install ./kobzar_*.deb`)
             - **Linux (portable):** `kobzar-*-linux-x64.tar.gz`
-            - **Android (APK):** `kobzar-*-android.apk` (debug-підпис для ручного встановлення)
-            - **Windows (portable):** `kobzar-*-windows-x64.zip`
-            - **Windows (installer, якщо зібрався Inno Setup):** `Kobzar-Setup-*.exe`
             - **Контрольні суми:** `SHA256SUMS.txt`
 
             ### Перевірки якості
             - `flutter analyze`: 0 помилок / 0 попереджень
-            - `flutter test`: 16/16 тестів пройдено
+            - `flutter test`: 33/33 тестів пройдено (включно з iPhone 11 `414×896`, Dynamic Type `1.5×`, landscape `896×414`)
           files: |
             release-assets/*

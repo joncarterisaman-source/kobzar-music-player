@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -235,20 +237,24 @@ class _HomeScreenState extends State<HomeScreen> {
     return KeyEventResult.ignored;
   }
 
+  bool get _isMacOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
   void _showShortcutsDialog(BuildContext context) {
     final colors = context.kobzarColors;
-    const shortcuts = <(String, String)>[
+    final mod = _isMacOS ? '⌘' : 'Ctrl + ';
+    final shiftMod = _isMacOS ? '⌘⇧' : 'Ctrl + Shift + ';
+    final shortcuts = <(String, String)>[
       ('Space', 'Відтворити або поставити на паузу'),
       ('M', 'Вимкнути або увімкнути звук'),
       ('← / →', 'Перемотати на ±5 секунд'),
       ('Shift + ← / →', 'Перемотати на ±15 секунд'),
-      ('Ctrl + O', 'Відкрити локальні аудіофайли'),
-      ('Ctrl + F', 'Перейти до пошуку в списку'),
-      ('Ctrl + 1 / 2 / 3', 'Вкладки: Плейлист / Текст / Звук і EQ'),
+      ('${mod}O', 'Відкрити локальні аудіофайли'),
+      ('${mod}F', 'Перейти до пошуку в списку'),
+      ('${mod}1 / 2 / 3', 'Вкладки: Плейлист / Текст / Звук і EQ'),
       ('S', 'Увімкнути або вимкнути випадковий порядок'),
       ('R', 'Змінити режим повторення'),
       ('L', 'Додати або прибрати поточний трек з улюблених'),
-      ('Ctrl + Shift + T', 'Перемкнути темну / світлу тему'),
+      ('${shiftMod}T', 'Перемкнути темну / світлу тему'),
       ('?', 'Показати цю довідку'),
     ];
 
@@ -1532,7 +1538,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: Center(
                                 widthFactor: 1,
                                 child: Text(
-                                  'Ctrl+F',
+                                  _isMacOS ? '⌘F' : 'Ctrl+F',
                                   style: KobzarTypography.sans(
                                     size: 12,
                                     weight: FontWeight.w500,
@@ -2070,7 +2076,7 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(height: 10),
           LayoutBuilder(
             builder: (context, constraints) {
-              final stackCards = constraints.maxWidth < 460 || textScale >= 1.4;
+              final stackCards = constraints.maxWidth < 500 || textScale >= 1.4;
               if (stackCards) {
                 return Column(
                   children: <Widget>[
@@ -2661,7 +2667,7 @@ class _AlbumArtwork extends StatelessWidget {
                     : const Duration(milliseconds: 280),
                 child: KobzarCoverArt(
                   key: ValueKey<String>(
-                    '${track.id}_${track.customCoverPath ?? ''}_${track.coverSeed}_${track.coverStyle?.id ?? 'auto'}',
+                    '${track.id}_${track.customCoverPath ?? ''}_${track.customCoverBytes?.length ?? 0}_${track.coverSeed}_${track.coverStyle?.id ?? 'auto'}',
                   ),
                   track: track,
                   size: size,

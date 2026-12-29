@@ -34,6 +34,10 @@ static void my_application_activate(GApplication* application) {
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
   gtk_window_set_title(window, "Кобзар — Український музичний плеєр");
+  GdkGeometry min_hints = {};
+  min_hints.min_width = 960;
+  min_hints.min_height = 640;
+  gtk_window_set_geometry_hints(window, nullptr, &min_hints, GDK_HINT_MIN_SIZE);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

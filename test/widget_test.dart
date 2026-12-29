@@ -296,5 +296,110 @@ void main() {
       expect(find.text('Список'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('iPad Portrait 768x1024 (@2x): усі вкладки без overflow', (
+      WidgetTester tester,
+    ) async {
+      await _setSurfaceSize(
+        tester,
+        const Size(768, 1024),
+        dpr: 2.0,
+        padding: const FakeViewPadding(top: 48, bottom: 40),
+      );
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KobzarApp(controller: controller, autoInit: false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Щедрик'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Список'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ой у лузі червона калина'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Текст'));
+      await tester.pumpAndSettle();
+      expect(find.text('Знайти текст'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Звук'));
+      await tester.pumpAndSettle();
+      expect(find.text('Бандура'), findsWidgets);
+      expect(find.text('Обхід EQ (A/B)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPad Landscape 1024x768 (@2x): двоколонковий режим', (
+      WidgetTester tester,
+    ) async {
+      await _setSurfaceSize(
+        tester,
+        const Size(1024, 768),
+        dpr: 2.0,
+        padding: const FakeViewPadding(top: 48, bottom: 40),
+      );
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KobzarApp(controller: controller, autoInit: false),
+      );
+      await tester.pumpAndSettle();
+      // У двоколонковому режимі відображаються вкладки Desktop («Плейлист», «Текст пісні», «Звук і EQ»)
+      expect(find.text('Плейлист'), findsOneWidget);
+      expect(find.text('Текст пісні'), findsOneWidget);
+      expect(find.text('Звук і EQ'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Текст пісні'));
+      await tester.pumpAndSettle();
+      expect(find.text('Знайти текст'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Звук і EQ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Тембр інструмента'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPad Split View 507x1024 (@2x): усі вкладки без overflow', (
+      WidgetTester tester,
+    ) async {
+      await _setSurfaceSize(
+        tester,
+        const Size(507, 1024),
+        dpr: 2.0,
+        padding: const FakeViewPadding(top: 48, bottom: 40),
+      );
+      final controller = PlayerController(enableAudioBackend: false);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        KobzarApp(controller: controller, autoInit: false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Щедрик'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Список'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ой у лузі червона калина'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Текст'));
+      await tester.pumpAndSettle();
+      expect(find.text('Знайти текст'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Звук'));
+      await tester.pumpAndSettle();
+      expect(find.text('Тембр інструмента'), findsOneWidget);
+      expect(find.text('Послухати'), findsNWidgets(3));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

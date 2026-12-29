@@ -6,7 +6,7 @@
     "background_color": "#0B0F19",
     "theme_color": "#0B0F19",
     "description": "Кросплатформний український музичний плеєр із синтезом мелодій, еквалайзером та синхронізованими текстами.",
-    "orientation": "portrait-primary",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

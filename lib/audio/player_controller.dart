@@ -1,12 +1,14 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/track.dart';
@@ -15,6 +17,7 @@ import 'dsp_engine.dart';
 import 'lrc_parser.dart';
 import 'lyrics_service.dart';
 import 'melodies.dart';
+import 'platform_io.dart';
 
 const String _kPrefThemeDark = 'kobzar_theme_dark';
 const String _kPrefTimbre = 'kobzar_timbre';
@@ -228,7 +231,7 @@ class PlayerController extends ChangeNotifier {
       // Якщо сховище налаштувань недоступне, працюємо зі значеннями за замовчуванням.
     }
 
-    if (enableAudioBackend) {
+    if (enableAudioBackend && !kIsWeb) {
       unawaited(_cleanupStaleTempWavs());
     }
 
@@ -236,6 +239,12 @@ class PlayerController extends ChangeNotifier {
       try {
         await AudioPlayer.global.setAudioContext(
           AudioContext(
+            android: const AudioContextAndroid(
+              stayAwake: true,
+              contentType: AndroidContentType.music,
+              usageType: AndroidUsageType.media,
+              audioFocus: AndroidAudioFocus.gain,
+            ),
             iOS: AudioContextIOS(
               category: AVAudioSessionCategory.playback,
               options: const <AVAudioSessionOptions>{},
@@ -243,7 +252,7 @@ class PlayerController extends ChangeNotifier {
           ),
         );
       } catch (_) {
-        // На платформах, які не підтримують AudioContextIOS, ігноруємо.
+        // На платформах, які не підтримують AudioContext (напр. Web/Linux/Windows), ігноруємо.
       }
       try {
         await _player!.setVolume(_volume);
@@ -257,36 +266,39 @@ class PlayerController extends ChangeNotifier {
     _safeNotify();
   }
 
+  bool get _isMobilePlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  String _audioMimeTypeForExtension(String? ext) {
+    return switch ((ext ?? '').toLowerCase()) {
+      'mp3' => 'audio/mpeg',
+      'wav' => 'audio/wav',
+      'ogg' => 'audio/ogg',
+      'flac' => 'audio/flac',
+      'm4a' || 'mp4' => 'audio/mp4',
+      _ => 'audio/mpeg',
+    };
+  }
+
+  String _audioMimeTypeForTrack(KobzarTrack track) {
+    final name = track.filePath ?? track.formatLabel.split(' ').first;
+    final dot = name.lastIndexOf('.');
+    final ext = dot >= 0 ? name.substring(dot + 1) : name;
+    return _audioMimeTypeForExtension(ext);
+  }
+
   Future<void> _cleanupStaleTempWavs() async {
-    try {
-      final tempDir = await getTemporaryDirectory();
-      if (!await tempDir.exists()) return;
-      await for (final entity in tempDir.list(followLinks: false)) {
-        if (entity is File) {
-          final name = entity.uri.pathSegments.isNotEmpty
-              ? entity.uri.pathSegments.last
-              : '';
-          if (name.startsWith('kobzar_') &&
-              name.endsWith('.wav') &&
-              entity.path != _activeTempWavPath) {
-            await _deleteTempFileQuietly(entity.path);
-          }
-        }
-      }
-    } catch (_) {
-      // Очищення залишків кешу не повинно блокувати запуск плеєра.
-    }
+    if (kIsWeb) return;
+    await cleanupStaleTempWavs(excludePath: _activeTempWavPath);
   }
 
   Future<void> _deleteTempFileQuietly(String? path) async {
     if (path == null || path.isEmpty) return;
     _ownedTempWavPaths.remove(path);
-    try {
-      final file = File(path);
-      if (await file.exists()) {
-        await file.delete();
-      }
-    } catch (_) {}
+    if (kIsWeb) return;
+    await deleteTempFileQuietly(path);
   }
 
   void _setupPlayerListeners() {
@@ -467,7 +479,13 @@ class PlayerController extends ChangeNotifier {
 
     String? previewPath;
     try {
-      final wavBytes = await Isolate.run(() => renderTimbrePreviewWav(timbre));
+      final Uint8List wavBytes;
+      if (kIsWeb) {
+        await Future<void>.delayed(Duration.zero);
+        wavBytes = renderTimbrePreviewWav(timbre);
+      } else {
+        wavBytes = await Isolate.run(() => renderTimbrePreviewWav(timbre));
+      }
       if (isStale()) return;
 
       if (!enableAudioBackend || _previewPlayer == null) {
@@ -476,18 +494,28 @@ class PlayerController extends ChangeNotifier {
         return;
       }
 
-      final tempDir = await getTemporaryDirectory();
-      if (isStale()) return;
-      final candidatePath =
-          '${tempDir.path}/kobzar_preview_${timbre.id}_$gen.wav';
-      await File(candidatePath).writeAsBytes(wavBytes, flush: true);
-      previewPath = candidatePath;
-      _ownedTempWavPaths.add(candidatePath);
+      if (kIsWeb) {
+        await _previewPlayer!.stop();
+        if (isStale()) return;
+        await _previewPlayer!.setVolume(_volume.clamp(0.15, 1.0));
+        if (isStale()) return;
+        await _previewPlayer!.play(
+          BytesSource(wavBytes, mimeType: 'audio/wav'),
+        );
+        return;
+      }
 
+      final candidatePath = await writeTempWavFile(
+        'kobzar_preview_${timbre.id}_$gen.wav',
+        wavBytes,
+      );
+      if (candidatePath == null) return;
       if (isStale()) {
         unawaited(_deleteTempFileQuietly(candidatePath));
         return;
       }
+      previewPath = candidatePath;
+      _ownedTempWavPaths.add(candidatePath);
 
       final prevPath = _activePreviewWavPath;
       await _previewPlayer!.stop();
@@ -716,7 +744,14 @@ class PlayerController extends ChangeNotifier {
     if (cached != null) {
       return cached;
     }
-    final result = await Isolate.run(() => synthesizeMelody(req));
+    final SynthResult result;
+    if (kIsWeb) {
+      // На Web Isolate.run працює у головному потоці JS — віддаємо кадр для відмалювання спінера.
+      await Future<void>.delayed(Duration.zero);
+      result = synthesizeMelody(req);
+    } else {
+      result = await Isolate.run(() => synthesizeMelody(req));
+    }
     // Обмежуємо кеш, щоб не тримати зайву пам'ять
     if (_synthCache.length >= 12) {
       _synthCache.remove(_synthCache.keys.first);
@@ -740,8 +775,14 @@ class PlayerController extends ChangeNotifier {
       _isSynthesizing = false;
       _safeNotify();
 
+      final Source source;
+      final audioBytes = track.audioBytes;
       final path = track.filePath;
-      if (path == null || !await File(path).exists()) {
+      if (audioBytes != null && audioBytes.isNotEmpty) {
+        source = BytesSource(audioBytes, mimeType: _audioMimeTypeForTrack(track));
+      } else if (!kIsWeb && path != null && await localFileExists(path)) {
+        source = DeviceFileSource(path);
+      } else {
         if (isStale()) return;
         _setError('Файл «${track.title}» не знайдено або його переміщено.');
         _isPlaying = false;
@@ -767,11 +808,11 @@ class PlayerController extends ChangeNotifier {
         if (isStale()) return;
 
         if (autoPlay) {
-          await _player!.play(DeviceFileSource(path));
+          await _player!.play(source);
           if (isStale()) return;
           _isPlaying = true;
         } else {
-          await _player!.setSource(DeviceFileSource(path));
+          await _player!.setSource(source);
           if (isStale()) return;
           _isPlaying = false;
         }
@@ -786,7 +827,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
 
-    // Вбудована мелодія: синтез через Isolate.run у 16-bit 44.1 kHz stereo WAV
+    // Вбудована мелодія: синтез у 16-bit 44.1 kHz stereo WAV
     _isSynthesizing = true;
     _safeNotify();
 
@@ -812,50 +853,59 @@ class PlayerController extends ChangeNotifier {
         return;
       }
 
-      // Запис тимчасового WAV-файлу забезпечує стабільне відтворення на Linux GStreamer і Android
-      final tempDir = await getTemporaryDirectory();
-      if (isStale()) {
-        return;
-      }
-      final wavPath =
-          '${tempDir.path}/kobzar_${track.id}_${_timbre.id}_${gen}_${DateTime.now().millisecondsSinceEpoch}.wav';
-      final file = File(wavPath);
-      await file.writeAsBytes(result.wavBytes, flush: true);
-      writtenWavPath = wavPath;
-      _ownedTempWavPaths.add(wavPath);
+      final Source source;
+      if (kIsWeb) {
+        source = BytesSource(result.wavBytes, mimeType: 'audio/wav');
+      } else {
+        // Запис тимчасового WAV-файлу забезпечує стабільне відтворення на Linux GStreamer і Android
+        final wavPath = await writeTempWavFile(
+          'kobzar_${track.id}_${_timbre.id}_${gen}_${DateTime.now().millisecondsSinceEpoch}.wav',
+          result.wavBytes,
+        );
+        if (wavPath == null) {
+          throw StateError('Не вдалося записати тимчасовий WAV-файл.');
+        }
+        writtenWavPath = wavPath;
+        _ownedTempWavPaths.add(wavPath);
 
-      if (isStale()) {
-        unawaited(_deleteTempFileQuietly(wavPath));
-        return;
+        if (isStale()) {
+          unawaited(_deleteTempFileQuietly(wavPath));
+          return;
+        }
+        source = DeviceFileSource(wavPath);
       }
 
       final previousTemp = _activeTempWavPath;
       await _player!.stop();
       if (isStale()) {
-        unawaited(_deleteTempFileQuietly(wavPath));
+        if (writtenWavPath != null) {
+          unawaited(_deleteTempFileQuietly(writtenWavPath));
+        }
         return;
       }
 
       await _player!.setVolume(_volume);
       if (isStale()) {
-        unawaited(_deleteTempFileQuietly(wavPath));
+        if (writtenWavPath != null) {
+          unawaited(_deleteTempFileQuietly(writtenWavPath));
+        }
         return;
       }
 
-      _activeTempWavPath = wavPath;
-      if (previousTemp != null && previousTemp != wavPath) {
+      _activeTempWavPath = writtenWavPath;
+      if (previousTemp != null && previousTemp != writtenWavPath) {
         unawaited(_deleteTempFileQuietly(previousTemp));
       }
 
       if (autoPlay) {
         await _player!.play(
-          DeviceFileSource(wavPath),
+          source,
           position: preservePosition && savedPos < result.duration ? savedPos : null,
         );
         if (isStale()) return;
         _isPlaying = true;
       } else {
-        await _player!.setSource(DeviceFileSource(wavPath));
+        await _player!.setSource(source);
         if (isStale()) return;
         if (preservePosition && savedPos < result.duration && savedPos > Duration.zero) {
           await _player!.seek(savedPos);
@@ -890,17 +940,33 @@ class PlayerController extends ChangeNotifier {
       var added = 0;
       String? lastAddedId;
       for (final file in files) {
-        final path = file.path;
-        if (path == null || path.isEmpty) continue;
-        final existing = _tracks.any((t) => t.filePath == path);
-        if (existing) continue;
-
+        final rawPath = file.path;
+        final hasPath = !kIsWeb && rawPath != null && rawPath.isNotEmpty;
         final ext = (file.extension ?? 'audio').toUpperCase();
         final cleanTitle = file.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
-        final id = 'local_${path.hashCode}';
 
-        // Витягуємо вбудовану обкладинку (ID3v2 APIC / FLAC PICTURE) у pure Dart.
-        final embeddedArt = await extractEmbeddedArtwork(path);
+        String id;
+        Uint8List? audioBytes;
+        Uint8List? embeddedArt;
+        String? storedPath;
+        String description;
+
+        if (hasPath) {
+          if (_tracks.any((t) => t.filePath == rawPath)) continue;
+          storedPath = rawPath;
+          id = 'local_${rawPath.hashCode}';
+          // Витягуємо вбудовану обкладинку (ID3v2 APIC / FLAC PICTURE) у pure Dart.
+          embeddedArt = await extractEmbeddedArtworkFromFile(rawPath);
+          description = rawPath;
+        } else {
+          final bytes = await file.readAsBytes();
+          if (bytes.isEmpty) continue;
+          id = 'local_mem_${file.name.hashCode}_${bytes.length}';
+          if (_tracks.any((t) => t.id == id)) continue;
+          audioBytes = bytes;
+          embeddedArt = extractArtworkFromBytes(bytes);
+          description = file.name;
+        }
 
         // Підтягуємо sidecar .lrc або кешований текст, якщо є.
         var lyricsLines = const <String>[];
@@ -908,8 +974,8 @@ class PlayerController extends ChangeNotifier {
         var lyricsSource = LyricsSource.none;
 
         final cachedLyrics = _lyricsService.loadFromCache(_prefs, id);
-        final sidecar = cachedLyrics == null
-            ? await _lyricsService.loadSidecarLyrics(path)
+        final sidecar = (cachedLyrics == null && storedPath != null)
+            ? await _lyricsService.loadSidecarLyrics(storedPath)
             : null;
         final resolved = cachedLyrics ?? sidecar;
         if (resolved != null) {
@@ -928,16 +994,17 @@ class PlayerController extends ChangeNotifier {
             id: id,
             title: cleanTitle,
             artist: 'Локальний файл',
-            album: 'Імпортовано з пристрою',
+            album: hasPath ? 'Імпортовано з пристрою' : 'Імпортовано у браузері',
             duration: Duration.zero,
             isBuiltin: false,
             formatLabel: '$ext · Локальний файл',
-            filePath: path,
+            filePath: storedPath,
+            audioBytes: audioBytes,
             embeddedArtwork: embeddedArt,
             lyrics: lyricsLines,
             syncedLyrics: syncedLines,
             lyricsSource: lyricsSource,
-            description: path,
+            description: description,
           ),
         );
         added++;
@@ -983,12 +1050,29 @@ class PlayerController extends ChangeNotifier {
       );
       if (_disposed) return;
       if (files.isEmpty) return;
-      final path = files.first.path;
-      if (path == null || path.isEmpty) return;
+      final picked = files.first;
+      final path = picked.path;
       final idx = _tracks.indexWhere((t) => t.id == trackId);
       if (idx == -1) return;
-      _tracks[idx] = _tracks[idx].copyWith(customCoverPath: path);
-      _setStatus('Обкладинку для «${_tracks[idx].title}» оновлено.');
+      if (!kIsWeb && path != null && path.isNotEmpty) {
+        _tracks[idx] = _tracks[idx].copyWith(
+          clearCustomCover: true,
+          customCoverPath: path,
+        );
+      } else {
+        final bytes = await picked.readAsBytes();
+        if (_disposed || bytes.isEmpty) return;
+        final refreshedIdx = _tracks.indexWhere((t) => t.id == trackId);
+        if (refreshedIdx == -1) return;
+        _tracks[refreshedIdx] = _tracks[refreshedIdx].copyWith(
+          clearCustomCover: true,
+          customCoverBytes: bytes,
+        );
+      }
+      final updatedIdx = _tracks.indexWhere((t) => t.id == trackId);
+      if (updatedIdx != -1) {
+        _setStatus('Обкладинку для «${_tracks[updatedIdx].title}» оновлено.');
+      }
     } catch (e) {
       if (_disposed) return;
       _setError('Не вдалося вибрати обкладинку: $e');
@@ -1017,10 +1101,13 @@ class PlayerController extends ChangeNotifier {
     final initialIdx = _tracks.indexWhere((t) => t.id == trackId);
     if (initialIdx < 0) return;
     final initialTrack = _tracks[initialIdx];
-    final restoredEmbedded =
-        (!initialTrack.isBuiltin && initialTrack.filePath != null)
-            ? await extractEmbeddedArtwork(initialTrack.filePath!)
-            : null;
+    final restoredEmbedded = !initialTrack.isBuiltin
+        ? (initialTrack.audioBytes != null
+            ? extractArtworkFromBytes(initialTrack.audioBytes!)
+            : (!kIsWeb && initialTrack.filePath != null
+                ? await extractEmbeddedArtworkFromFile(initialTrack.filePath!)
+                : null))
+        : null;
     if (_disposed) return;
     final idx = _tracks.indexWhere((t) => t.id == trackId);
     if (idx == -1) return;
@@ -1089,10 +1176,16 @@ class PlayerController extends ChangeNotifier {
       );
       if (_disposed) return;
       if (files.isEmpty) return;
-      final path = files.first.path;
-      if (path == null || path.isEmpty) return;
-
-      final loaded = await _lyricsService.readLyricsFile(path);
+      final picked = files.first;
+      final path = picked.path;
+      final StoredLyrics loaded;
+      if (!kIsWeb && path != null && path.isNotEmpty) {
+        loaded = await _lyricsService.readLyricsFile(path);
+      } else {
+        final bytes = await picked.readAsBytes();
+        final raw = utf8.decode(bytes, allowMalformed: true);
+        loaded = _lyricsService.parseLyricsText(raw, source: LyricsSource.localLrc);
+      }
       if (_disposed) return;
       final parsed = loaded.parse();
       final idx = _tracks.indexWhere((t) => t.id == targetTrackId);
@@ -1171,20 +1264,13 @@ class PlayerController extends ChangeNotifier {
           windowsOptions: const WindowsOptions(saveExtensions: <String>['wav']),
         );
       } catch (_) {
-        // Fallback: на Android/iOS getDownloadsDirectory() кидає UnsupportedError
-        Directory? dir;
-        if (!Platform.isAndroid && !Platform.isIOS) {
-          try {
-            dir = await getDownloadsDirectory();
-          } catch (_) {
-            dir = null;
-          }
-        }
-        dir ??= await getApplicationDocumentsDirectory();
-        await dir.create(recursive: true);
-        final outPath = '${dir.path}/$fileName';
-        await File(outPath).writeAsBytes(result.wavBytes, flush: true);
-        savedUri = Uri.file(outPath);
+        // На Web FilePicker.saveFile уже ініціює завантаження Blob без dart:io fallback.
+        if (kIsWeb) rethrow;
+        savedUri = await saveWavFallback(
+          fileName,
+          result.wavBytes,
+          useDownloadsDir: !_isMobilePlatform,
+        );
       }
 
       if (savedUri == null) {
@@ -1248,13 +1334,8 @@ class PlayerController extends ChangeNotifier {
     _activeTempWavPath = null;
     _activePreviewWavPath = null;
     _ownedTempWavPaths.clear();
-    for (final path in pathsToClean) {
-      try {
-        final f = File(path);
-        if (f.existsSync()) {
-          f.deleteSync();
-        }
-      } catch (_) {}
+    if (!kIsWeb) {
+      deleteTempFilesSync(pathsToClean);
     }
     super.dispose();
   }

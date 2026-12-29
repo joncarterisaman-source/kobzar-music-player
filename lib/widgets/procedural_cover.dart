@@ -1,10 +1,10 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../models/track.dart';
 import '../theme/kobzar_theme.dart';
+import 'cover_file_image.dart';
 
 /// Обчислює стабільний детермінований seed від назви, виконавця та `coverSeed`.
 int computeCoverSeed(KobzarTrack track) {
@@ -44,7 +44,7 @@ String extractCoverMonogram(String title) {
 /// Універсальна обкладинка треку з тонким контуром `0.5–1dp` для темної та світлої тем.
 ///
 /// Пріоритет відображення:
-/// 1. Обране користувачем зображення (`customCoverPath`).
+/// 1. Обране користувачем зображення (`customCoverBytes` або `customCoverPath`).
 /// 2. Вбудований asset (`coverAsset` для 6 українських мелодій).
 /// 3. Витягнутий вбудований art з MP3/FLAC (`embeddedArtwork`).
 /// 4. Детермінований процедурний генератор (`ProceduralCover`).
@@ -72,16 +72,25 @@ class KobzarCoverArt extends StatelessWidget {
         : colors.borderSubtle;
 
     Widget artwork;
+    final customBytes = track.customCoverBytes;
     final customPath = track.customCoverPath;
-    if (customPath != null && customPath.isNotEmpty) {
-      artwork = Image.file(
-        File(customPath),
-        key: ValueKey<String>('file_${track.id}_$customPath'),
+    if (customBytes != null && customBytes.isNotEmpty) {
+      artwork = Image.memory(
+        customBytes,
+        key: ValueKey<String>('custom_mem_${track.id}_${customBytes.length}'),
         width: size,
         height: size,
         fit: BoxFit.cover,
+        gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
         errorBuilder: (_, _, _) => _buildFallbackChain(),
+      );
+    } else if (customPath != null && customPath.isNotEmpty) {
+      artwork = buildCustomCoverFileImage(
+        key: ValueKey<String>('file_${track.id}_$customPath'),
+        path: customPath,
+        size: size,
+        fallbackBuilder: _buildFallbackChain,
       );
     } else {
       artwork = _buildFallbackChain();

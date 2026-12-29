@@ -272,6 +272,7 @@ class KobzarTrackRow extends StatelessWidget {
                                   ),
                                 if (onResetCover != null &&
                                     (track.customCoverPath != null ||
+                                        track.customCoverBytes != null ||
                                         track.coverStyle != null ||
                                         track.coverSeed != 0))
                                   const PopupMenuItem<String>(

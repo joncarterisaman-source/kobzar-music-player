@@ -1,6 +1,8 @@
 # Кобзар — Український музичний плеєр
 
-Кросплатформний музичний плеєр на базі **Flutter** із вбудованим pure-Dart поліфонічним DSP-рушієм (`44.1 kHz · 16-bit · Stereo WAV`), живим візуалізатором, 3-смуговим еквалайзером, реверберацією, синхронізованими текстами українських пісень та підтримкою власних аудіофайлів (`MP3`, `WAV`, `OGG`, `FLAC`).
+**[🌐 Офіційний сайт (Завантажити)](https://joncarterisaman-source.github.io/kobzar-music-player/)** · **[▶ Слухати в браузері (Web / PWA)](https://joncarterisaman-source.github.io/kobzar-music-player/play/)** · **[📦 Релізи GitHub](https://github.com/joncarterisaman-source/kobzar-music-player/releases)**
+
+Кросплатформний музичний плеєр на базі **Flutter** із вбудованим pure-Dart поліфонічним DSP-рушієм (`44.1 kHz · 16-bit · Stereo WAV`), живим візуалізатором, 3-смуговим еквалайзером із кривою АЧХ, реверберацією, синхронізованими текстами (`.LRC` + LRCLIB) та підтримкою власних аудіофайлів (`MP3`, `WAV`, `OGG`, `FLAC`, `M4A`).
 
 ## Можливості
 

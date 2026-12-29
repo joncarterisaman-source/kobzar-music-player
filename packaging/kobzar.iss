@@ -5,7 +5,7 @@
 ; Результат: dist\Kobzar-Setup-1.1.0.exe
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "1.3.0"
 #endif
 
 #ifndef MyAppBuildDir
@@ -53,13 +53,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
 ukrainian.DesktopIcon=Створити ярлик на робочому столі
-ukrainian.FileAssoc=Асоціювати аудіофайли (.mp3, .wav, .ogg, .flac) з плеєром «Кобзар»
+ukrainian.FileAssoc=Асоціювати аудіофайли (.mp3, .wav, .ogg, .flac, .m4a) з плеєром «Кобзар»
 ukrainian.FileAssocGroup=Інтеграція із системою:
 ukrainian.LaunchApp=Запустити «Кобзар» після завершення встановлення
 ukrainian.AudioFileType=Аудіофайл ({#MyAppName})
 
 english.DesktopIcon=Create a desktop shortcut
-english.FileAssoc=Associate audio files (.mp3, .wav, .ogg, .flac) with Kobzar
+english.FileAssoc=Associate audio files (.mp3, .wav, .ogg, .flac, .m4a) with Kobzar
 english.FileAssocGroup=System integration:
 english.LaunchApp=Launch Kobzar after installation
 english.AudioFileType=Audio File ({#MyAppNameEn})
@@ -83,17 +83,19 @@ Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}"; ValueType: string; Value
 Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\{#MyAppAssocKey}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: assoc
 
-; Підтримувані формати: .mp3, .wav, .ogg, .flac
+; Підтримувані формати: .mp3, .wav, .ogg, .flac, .m4a
 Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppAssocKey}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppAssocKey}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppAssocKey}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assoc
 Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppAssocKey}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "{#MyAppAssocKey}"; ValueData: ""; Flags: uninsdeletevalue; Tasks: assoc
 
 ; Реєстрація застосунку у списку «Відкрити за допомогою»
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".mp3"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".wav"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".ogg"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".flac"; ValueData: ""; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}\SupportedTypes"; ValueType: string; ValueName: ".m4a"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#MyAppExeName}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
 
 [Run]

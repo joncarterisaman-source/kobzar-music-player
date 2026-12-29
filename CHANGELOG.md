@@ -1,5 +1,19 @@
 # Журнал змін (Changelog)
 
+## [1.3.0] — 2026-12-29
+
+### Додано та покращено (кросплатформеність: Windows, Linux, Android, iPhone, iPad, macOS, Web)
+- **Повна Web / PWA runtime-сумісність:** умовні імпорти (`lib/audio/platform_io.dart`, `lib/widgets/cover_file_image.dart`), заміна `dart:io` `HttpClient` на **`package:http`** (`KobzarPlayer/1.3.0`), `BytesSource(..., mimeType: 'audio/wav')` для синтезу й імпорту на Web, чистий `flutter build web --release` + **Wasm dry-run PASS**.
+- **iPad як першокласна платформа:** `UIDeviceFamily = [1, 2]`, `UIRequiresFullScreen = false` (**Split View / Slide Over / Stage Manager**), поріг карток тембрів `500 px` для `507×1024`, 3 нові тести (**Portrait `768×1024`**, **Landscape `1024×768`**, **Split View `507×1024`**).
+- **iPhone / iPhone 11:** темний екран запуску (`#0B0F19`) замість білого спалаху, прибрано передчасний `AVAudioSession.setActive(true)` при старті.
+- **macOS:** додано нативний каркас `macos/`, sandbox entitlements (`network.client`, `files.user-selected.read-write`), український заголовок і `minSize 960×640`, відображення клавіш **`⌘`** замість `Ctrl+`.
+- **Android:** додано `AudioContextAndroid` (`stayAwake: true`, `music`, `media`, `gain`) + збірка легкого **`arm64` split-per-abi APK** поруч з універсальним APK.
+- **Windows:** виправлено High-DPI обмеження вікна по `MONITORINFO.rcWork` у `win32_window.cpp`, додано `.m4a` у `packaging/kobzar.iss`.
+- **Linux:** `gtk_window_set_geometry_hints` (`minSize 960×640`), `gstreamer1.0-plugins-bad` і `xdg-desktop-portal` у `Recommends` `.deb`.
+- **Брендові іконки всюди:** замінено дефолтні іконки Flutter на іконку «Кобзаря» на Android, Windows (`.ico`), macOS і Web.
+- **Ліцензія MIT та матеріали просування:** додано `LICENSE`, прес-кіт, дописи для спільнот, SEO-план і гайд/чернетку Вікіпедії у `docs/outreach/`.
+- **CI/CD (`.github/workflows/build.yml`):** переведено iOS/macOS на `macos-15`, додано `timeout-minutes`, `concurrency`, `build-macos`, `build-web`, і стійкий `publish-release` (збій одного раннера не блокує публікацію решти).
+
 ## [1.2.0] — 2026-12-23
 
 ### Додано — iPhone / iOS (оптимізовано для iPhone 11)

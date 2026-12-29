@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Кобзар — Український музичний плеєр</title>
+  <meta name="description" content="Завантажте «Кобзар» — безкоштовний український музичний плеєр з відкритим кодом для Windows, Linux, Android, iPhone, iPad, macOS та Web. Офлайн-синтез 6 народних мелодій, 3 тембри, LRC-тексти та 3-смуговий еквалайзер." />
+  <meta property="og:title" content="Кобзар — Український музичний плеєр" />
+  <meta property="og:description" content="Безкоштовний кросплатформний музичний плеєр для Windows, Linux, Android, iPhone, iPad, macOS і Web." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://joncarterisaman-source.github.io/kobzar-music-player/" />
+  <meta property="og:image" content="https://joncarterisaman-source.github.io/kobzar-music-player/covers/shchedryk.jpg" />
+  <meta name="theme-color" content="#0B0F19" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <link rel="apple-touch-icon" href="icon.png" />
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --surface: #111827;
+      --elevated: #1a2234;
+      --border: #26334d;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --gold: #eab308;
+      --gold-hover: #f5c542;
+      --gold-ink: #111827;
+      --cobalt: #60a5fa;
+      --radius: 16px;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f5f3ee;
+        --surface: #faf9f6;
+        --elevated: #ffffff;
+        --border: #d8d3c8;
+        --text: #1c1917;
+        --muted: #57534e;
+        --gold: #1d4ed8;
+        --gold-hover: #1e40af;
+        --gold-ink: #ffffff;
+        --cobalt: #b45309;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans", "Segoe UI", Roboto, "Liberation Sans", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Header */
+    header {
+      padding: 20px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: inherit;
+    }
+    .brand img {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .brand-name {
+      font-family: "Liberation Serif", "DejaVu Serif", Georgia, serif;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 14px;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s;
+    }
+    .nav-links a:hover { color: var(--text); }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 64px 0 48px;
+    }
+    .hero h1 {
+      font-family: "Liberation Serif", "DejaVu Serif", Georgia, serif;
+      font-size: clamp(34px, 6vw, 56px);
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      margin: 0 auto 18px;
+      max-width: 760px;
+    }
+    .hero p.lead {
+      font-size: clamp(16px, 2.2vw, 19px);
+      color: var(--muted);
+      max-width: 640px;
+      margin: 0 auto 36px;
+    }
+
+    /* Prominent Centered Download Button */
+    .cta-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .btn-download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 18px 42px;
+      min-width: 280px;
+      border-radius: 16px;
+      background: var(--gold);
+      color: var(--gold-ink);
+      font-size: 19px;
+      font-weight: 700;
+      text-decoration: none;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .btn-download:hover {
+      background: var(--gold-hover);
+      transform: translateY(-2px);
+    }
+    .btn-download svg { flex-shrink: 0; }
+
+    .detected-hint {
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .secondary-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 6px;
+    }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-secondary:hover {
+      background: var(--elevated);
+      border-color: var(--cobalt);
+    }
+
+    /* Covers showcase */
+    .section {
+      padding: 44px 0;
+    }
+    .section h2 {
+      font-family: "Liberation Serif", "DejaVu Serif", Georgia, serif;
+      font-size: clamp(24px, 3.5vw, 32px);
+      text-align: center;
+      margin: 0 0 10px;
+      letter-spacing: -0.015em;
+    }
+    .section .sub {
+      text-align: center;
+      color: var(--muted);
+      font-size: 15px;
+      margin: 0 auto 30px;
+      max-width: 600px;
+    }
+
+    .covers-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 16px;
+    }
+    .cover-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      transition: transform 0.18s ease;
+    }
+    .cover-card:hover { transform: translateY(-3px); }
+    .cover-card img {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      object-fit: cover;
+      display: block;
+    }
+    .cover-card .meta {
+      padding: 10px 12px;
+    }
+    .cover-card .title {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+    .cover-card .artist {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Platforms grid */
+    .platforms-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+    }
+    .platform-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .platform-card h3 {
+      margin: 0;
+      font-size: 17px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .platform-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      flex: 1;
+    }
+    .platform-links {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    .platform-links a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: border-color 0.15s;
+    }
+    .platform-links a:hover { border-color: var(--gold); }
+
+    /* Features */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .feature {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+    .feature h3 {
+      margin: 0 0 6px;
+      font-size: 16px;
+    }
+    .feature p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    footer {
+      margin-top: 40px;
+      padding: 28px 0 40px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+    }
+    footer a {
+      color: var(--text);
+      text-decoration: none;
+      border-bottom: 1px solid var(--border);
+    }
+    footer a:hover { border-color: var(--gold); }
+
+    @media (max-width: 600px) {
+      .hero { padding: 44px 0 32px; }
+      .btn-download { width: 100%; min-width: 0; padding: 16px 24px; font-size: 18px; }
+      .nav-links a.hide-sm { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="./">
+        <img src="icon.png" alt="Кобзар" />
+        <span class="brand-name">Кобзар</span>
+      </a>
+      <nav class="nav-links" aria-label="Навігація">
+        <a href="#platforms" class="hide-sm">Платформи</a>
+        <a href="#features" class="hide-sm">Можливості</a>
+        <a href="play/">Слухати в браузері</a>
+        <a href="https://github.com/joncarterisaman-source/kobzar-music-player" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero container">
+      <h1>Український музичний плеєр для всіх пристроїв</h1>
+      <p class="lead">
+        Офлайн-синтез 6 відомих українських мелодій із тембрами Бандури, Сопілки й Фортепіано,
+        підтримкою MP3/WAV/OGG/FLAC/M4A, синхронізованими текстами (.LRC) і 3-смуговим еквалайзером.
+      </p>
+
+      <div class="cta-stack">
+        <a id="primary-download-btn" class="btn-download" href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span id="primary-download-label">Завантажити</span>
+        </a>
+        <div id="detected-hint" class="detected-hint">Версія v1.3.0 · Безкоштовно · Ліцензія MIT</div>
+
+        <div class="secondary-actions">
+          <a class="btn-secondary" href="play/">▶ Відкрити вебплеєр</a>
+          <a class="btn-secondary" href="#platforms">Усі платформи</a>
+          <a class="btn-secondary" href="https://github.com/joncarterisaman-source/kobzar-music-player/releases" target="_blank" rel="noopener">Усі релізи на GitHub</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container" id="covers">
+      <h2>6 унікальних ілюстрацій</h2>
+      <p class="sub">Відібрані дизайнерами та користувачами. Для власних файлів плеєр витягує ID3v2 / FLAC-обкладинки або генерує унікальну процедурну ілюстрацію.</p>
+      <div class="covers-grid">
+        <article class="cover-card">
+          <img src="covers/shchedryk.jpg" alt="Обкладинка Щедрик" loading="lazy" />
+          <div class="meta"><div class="title">Щедрик</div><div class="artist">М. Леонтович</div></div>
+        </article>
+        <article class="cover-card">
+          <img src="covers/kalyna.jpg" alt="Обкладинка Червона калина" loading="lazy" />
+          <div class="meta"><div class="title">Червона калина</div><div class="artist">С. Чарнецький</div></div>
+        </article>
+        <article class="cover-card">
+          <img src="covers/nich.jpg" alt="Обкладинка Ніч яка місячна" loading="lazy" />
+          <div class="meta"><div class="title">Ніч яка місячна</div><div class="artist">М. Лисенко</div></div>
+        </article>
+        <article class="cover-card">
+          <img src="covers/kozak.jpg" alt="Обкладинка Їхав козак за Дунай" loading="lazy" />
+          <div class="meta"><div class="title">Їхав козак за Дунай</div><div class="artist">С. Климовський</div></div>
+        </article>
+        <article class="cover-card">
+          <img src="covers/pidmanula.jpg" alt="Обкладинка Ти ж мене підманула" loading="lazy" />
+          <div class="meta"><div class="title">Ти ж мене підманула</div><div class="artist">Народна</div></div>
+        </article>
+        <article class="cover-card">
+          <img src="covers/rozpriahaite.jpg" alt="Обкладинка Розпрягайте, хлопці, коней" loading="lazy" />
+          <div class="meta"><div class="title">Розпрягайте, хлопці</div><div class="artist">Народна</div></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section container" id="platforms">
+      <h2>Завантажити для вашої платформи</h2>
+      <p class="sub">Один код на Flutter 3.50 — нативна робота на комп’ютерах, смартфонах, планшетах і в браузері.</p>
+      <div class="platforms-grid">
+        <div class="platform-card">
+          <h3>Windows <span>10 / 11</span></h3>
+          <p>Готовий український інсталятор Inno Setup або портативний архів. Підтримка High-DPI і форматів MP3/WAV/OGG/FLAC/M4A.</p>
+          <div class="platform-links">
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/Kobzar-Setup-1.3.0.exe">Інсталятор (.exe) <span>↓</span></a>
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar-1.3.0-windows-x64.zip">Портативний (.zip) <span>↓</span></a>
+          </div>
+        </div>
+
+        <div class="platform-card">
+          <h3>Linux <span>x86_64</span></h3>
+          <p>Пакет Debian/Ubuntu із залежностями GTK 3 та GStreamer або портативний архів.</p>
+          <div class="platform-links">
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar_1.3.0_amd64.deb">Ubuntu / Debian (.deb) <span>↓</span></a>
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar-1.3.0-linux-x64.tar.gz">Портативний (.tar.gz) <span>↓</span></a>
+          </div>
+        </div>
+
+        <div class="platform-card">
+          <h3>Android <span>7.0+</span></h3>
+          <p>Легкий ARM64 APK для сучасних телефонів або універсальний пакет. Debug-підпис для ручного встановлення.</p>
+          <div class="platform-links">
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar-1.3.0-android-arm64.apk">Легкий ARM64 (.apk) <span>↓</span></a>
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar-1.3.0-android-universal.apk">Універсальний (.apk) <span>↓</span></a>
+          </div>
+        </div>
+
+        <div class="platform-card">
+          <h3>iPhone &amp; iPad <span>iOS 15+</span></h3>
+          <p>Оптимізовано під iPhone 11 та iPad (Split View / Slide Over). Непідписаний IPA → Sideloadly / AltStore / Xcode.</p>
+          <div class="platform-links">
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar-1.3.0-ios-iphone-ipad-unsigned.ipa">iPhone / iPad (.ipa) <span>↓</span></a>
+            <a href="play/">Safari PWA (без встановлення) <span>→</span></a>
+          </div>
+        </div>
+
+        <div class="platform-card">
+          <h3>macOS <span>Apple Silicon / Intel</span></h3>
+          <p>Нативний macOS-додаток із підтримкою клавіш ⌘ і доступом до власних аудіофайлів.</p>
+          <div class="platform-links">
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar-1.3.0-macos-unsigned.zip">macOS (.zip) <span>↓</span></a>
+          </div>
+        </div>
+
+        <div class="platform-card">
+          <h3>Web / Браузер <span>PWA</span></h3>
+          <p>Працює без встановлення в Chrome, Firefox, Edge та Safari (можна додати «На екран Додому»).</p>
+          <div class="platform-links">
+            <a href="play/">Відкрити онлайн <span>▶</span></a>
+            <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/kobzar-1.3.0-web-pwa.zip">Архів Web (.zip) <span>↓</span></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section container" id="features">
+      <h2>Ключові можливості</h2>
+      <div class="features-grid">
+        <div class="feature">
+          <h3>Власний DSP-синтезатор</h3>
+          <p>Реальний поліфонічний рендер 44.1 kHz · 16-bit · Stereo WAV без інтернету: 3 тембри (Бандура, Сопілка, Фортепіано) та аудіо-прев’ю.</p>
+        </div>
+        <div class="feature">
+          <h3>Калібрування еквалайзера</h3>
+          <p>3-смуговий RBJ biquad EQ (120 Гц, 1 кГц, 6 кГц), жива аналітична крива АЧХ, A/B обхід, реверберація Шрьодера й телеметрія dBFS.</p>
+        </div>
+        <div class="feature">
+          <h3>Синхронізовані тексти</h3>
+          <p>Точні таймкоди для 6 мелодій, імпорт .LRC / .TXT, автопідвантаження sidecar-файлів, онлайн-пошук через LRCLIB та автоскрол.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    <p>
+      «Кобзар» v1.3.0 · Відкритий код під ліцензією <a href="https://github.com/joncarterisaman-source/kobzar-music-player/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a> ·
+      <a href="https://github.com/joncarterisaman-source/kobzar-music-player" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/joncarterisaman-source/kobzar-music-player/blob/main/USER_GUIDE_UK.md" target="_blank" rel="noopener">Інструкція</a> ·
+      <a href="https://github.com/joncarterisaman-source/kobzar-music-player/releases" target="_blank" rel="noopener">Релізи</a>
+    </p>
+  </footer>
+
+  <script>
+    (function () {
+      const ua = navigator.userAgent || '';
+      const platform = navigator.platform || '';
+      const btn = document.getElementById('primary-download-btn');
+      const label = document.getElementById('primary-download-label');
+      const hint = document.getElementById('detected-hint');
+      const base = 'https://github.com/joncarterisaman-source/kobzar-music-player/releases/latest/download/';
+
+      const isIPad = /iPad/.test(ua) || (platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isIPhone = /iPhone|iPod/.test(ua);
+      const isAndroid = /Android/.test(ua);
+      const isWindows = /Win/.test(platform) || /Windows/.test(ua);
+      const isMac = /Mac/.test(platform) && !isIPad;
+      const isLinux = /Linux/.test(platform) && !isAndroid;
+
+      if (isWindows) {
+        btn.href = base + 'Kobzar-Setup-1.3.0.exe';
+        label.textContent = 'Завантажити для Windows';
+        hint.textContent = 'Kobzar-Setup-1.3.0.exe · Windows 10/11 · v1.3.0';
+      } else if (isAndroid) {
+        btn.href = base + 'kobzar-1.3.0-android-arm64.apk';
+        label.textContent = 'Завантажити для Android';
+        hint.textContent = 'kobzar-1.3.0-android-arm64.apk · Легкий ARM64 · v1.3.0';
+      } else if (isIPhone || isIPad) {
+        btn.href = base + 'kobzar-1.3.0-ios-iphone-ipad-unsigned.ipa';
+        label.textContent = isIPad ? 'Завантажити для iPad' : 'Завантажити для iPhone';
+        hint.textContent = 'Непідписаний .ipa (Sideloadly / AltStore) · або Safari PWA нижче';
+      } else if (isMac) {
+        btn.href = base + 'kobzar-1.3.0-macos-unsigned.zip';
+        label.textContent = 'Завантажити для macOS';
+        hint.textContent = 'kobzar-1.3.0-macos-unsigned.zip · v1.3.0';
+      } else if (isLinux) {
+        btn.href = base + 'kobzar_1.3.0_amd64.deb';
+        label.textContent = 'Завантажити для Linux';
+        hint.textContent = 'kobzar_1.3.0_amd64.deb · Ubuntu / Debian · v1.3.0';
+      }
+    })();
+  </script>
+</body>
+</html>

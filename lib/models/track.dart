@@ -294,10 +294,12 @@ class KobzarTrack {
     required this.formatLabel,
     this.coverAsset,
     this.customCoverPath,
+    this.customCoverBytes,
     this.embeddedArtwork,
     this.coverSeed = 0,
     this.coverStyle,
     this.filePath,
+    this.audioBytes,
     this.melodyId,
     this.bpm,
     this.timeSignature,
@@ -317,10 +319,12 @@ class KobzarTrack {
   final String formatLabel;
   final String? coverAsset;
   final String? customCoverPath;
+  final Uint8List? customCoverBytes;
   final Uint8List? embeddedArtwork;
   final int coverSeed;
   final CoverArtStyle? coverStyle;
   final String? filePath;
+  final Uint8List? audioBytes;
   final String? melodyId;
   final int? bpm;
   final String? timeSignature;
@@ -351,6 +355,7 @@ class KobzarTrack {
   KobzarTrack copyWith({
     Duration? duration,
     String? customCoverPath,
+    Uint8List? customCoverBytes,
     bool clearCustomCover = false,
     Uint8List? embeddedArtwork,
     bool clearEmbeddedArtwork = false,
@@ -372,12 +377,15 @@ class KobzarTrack {
       coverAsset: coverAsset,
       customCoverPath:
           clearCustomCover ? null : (customCoverPath ?? this.customCoverPath),
+      customCoverBytes:
+          clearCustomCover ? null : (customCoverBytes ?? this.customCoverBytes),
       embeddedArtwork: clearEmbeddedArtwork
           ? null
           : (embeddedArtwork ?? this.embeddedArtwork),
       coverSeed: coverSeed ?? this.coverSeed,
       coverStyle: clearCoverStyle ? null : (coverStyle ?? this.coverStyle),
       filePath: filePath,
+      audioBytes: audioBytes,
       melodyId: melodyId,
       bpm: bpm,
       timeSignature: timeSignature,

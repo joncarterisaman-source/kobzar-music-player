@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'lrc_parser.dart';
+import 'platform_io.dart';
 
 const String _kLyricsCachePrefix = 'kobzar_lyrics_v1_';
-const String _kUserAgent = 'KobzarPlayer/1.1.0';
+const String _kUserAgent = 'KobzarPlayer/1.3.0';
 const Duration _kRequestTimeout = Duration(seconds: 8);
 
 /// Один результат онлайн-пошуку тексту пісні у відкритому API LRCLIB.
@@ -118,14 +120,32 @@ class LyricsServiceException implements Exception {
 }
 
 /// Сервіс локальних `.lrc` sidecar-файлів, кешу в `SharedPreferences`
-/// та онлайн-пошуку текстів через відкритий **LRCLIB API** (`dart:io`).
+/// та онлайн-пошуку текстів через відкритий **LRCLIB API** (`package:http`).
 class LyricsService {
   LyricsService({this.httpClientFactory});
 
-  final HttpClient Function()? httpClientFactory;
+  final http.Client Function()? httpClientFactory;
+
+  /// Парсить текст `.lrc` або `.txt` у [StoredLyrics] (працює на всіх платформах, включно з Web).
+  StoredLyrics parseLyricsText(
+    String raw, {
+    LyricsSource source = LyricsSource.localLrc,
+  }) {
+    final normalized = raw.startsWith('\uFEFF') ? raw.substring(1) : raw;
+    if (normalized.trim().isEmpty) {
+      throw const LyricsServiceException('Обраний файл тексту порожній.');
+    }
+    final parsed = parseLrc(normalized);
+    return StoredLyrics(
+      rawLrc: normalized,
+      source: source,
+      isSynced: parsed.isSynced,
+    );
+  }
 
   /// Шукає sidecar-файл `<track_basename>.lrc` (або `.txt`) поряд із аудіофайлом.
   Future<StoredLyrics?> loadSidecarLyrics(String audioFilePath) async {
+    if (!supportsLocalFileSystem) return null;
     try {
       final dotIdx = audioFilePath.lastIndexOf('.');
       final sepIdx = audioFilePath.lastIndexOf(RegExp(r'[/\\]'));
@@ -133,16 +153,11 @@ class LyricsService {
           (dotIdx > sepIdx) ? audioFilePath.substring(0, dotIdx) : audioFilePath;
 
       for (final ext in const <String>['.lrc', '.LRC', '.txt', '.TXT']) {
-        final candidate = File('$basePath$ext');
-        if (await candidate.exists()) {
-          final raw = await candidate.readAsString();
+        final candidatePath = '$basePath$ext';
+        if (await localFileExists(candidatePath)) {
+          final raw = await readLocalTextFile(candidatePath);
           if (raw.trim().isNotEmpty) {
-            final parsed = parseLrc(raw);
-            return StoredLyrics(
-              rawLrc: raw,
-              source: LyricsSource.localLrc,
-              isSynced: parsed.isSynced,
-            );
+            return parseLyricsText(raw, source: LyricsSource.localLrc);
           }
         }
       }
@@ -154,21 +169,17 @@ class LyricsService {
 
   /// Читає довільний вибраний користувачем файл `.lrc` або `.txt`.
   Future<StoredLyrics> readLyricsFile(String filePath) async {
-    final file = File(filePath);
-    if (!await file.exists()) {
+    if (!supportsLocalFileSystem) {
+      throw const LyricsServiceException(
+        'Читання локальних шляхів недоступне у веб-версії.',
+      );
+    }
+    if (!await localFileExists(filePath)) {
       throw const LyricsServiceException('Обраний файл тексту не знайдено.');
     }
     try {
-      final raw = await file.readAsString();
-      if (raw.trim().isEmpty) {
-        throw const LyricsServiceException('Обраний файл тексту порожній.');
-      }
-      final parsed = parseLrc(raw);
-      return StoredLyrics(
-        rawLrc: raw,
-        source: LyricsSource.localLrc,
-        isSynced: parsed.isSynced,
-      );
+      final raw = await readLocalTextFile(filePath);
+      return parseLyricsText(raw, source: LyricsSource.localLrc);
     } on LyricsServiceException {
       rethrow;
     } catch (_) {
@@ -224,8 +235,9 @@ class LyricsService {
 
   /// Онлайн-пошук через безкоштовний відкритий **LRCLIB API**.
   ///
-  /// Timeout 8 с, `User-Agent: KobzarPlayer/1.1.0`. Повертає зрозумілу
-  /// помилку українською, якщо немає з'єднання або сервер недоступний.
+  /// Timeout 8 с, `User-Agent: KobzarPlayer/1.3.0` (на не-Web платформах,
+  /// оскільки браузери блокують заголовок `User-Agent` у fetch/XHR).
+  /// Повертає зрозумілу помилку українською, якщо немає з'єднання або сервер недоступний.
   Future<List<LrcLibSearchResult>> searchOnline(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
@@ -236,26 +248,23 @@ class LyricsService {
       'q': trimmed,
     });
 
-    final client = httpClientFactory?.call() ?? HttpClient();
-    client.connectionTimeout = _kRequestTimeout;
-    client.userAgent = _kUserAgent;
+    final client = httpClientFactory?.call() ?? http.Client();
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (!kIsWeb) 'User-Agent': _kUserAgent,
+    };
 
     try {
-      final request = await client.getUrl(uri).timeout(_kRequestTimeout);
-      request.headers.set(HttpHeaders.userAgentHeader, _kUserAgent);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-
-      final response = await request.close().timeout(_kRequestTimeout);
+      final response = await client
+          .get(uri, headers: headers)
+          .timeout(_kRequestTimeout);
       if (response.statusCode != 200) {
         throw LyricsServiceException(
           'Сервер LRCLIB повернув помилку (${response.statusCode}). Спробуйте пізніше.',
         );
       }
 
-      final body = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(_kRequestTimeout);
+      final body = utf8.decode(response.bodyBytes);
       final decoded = jsonDecode(body);
       if (decoded is! List) {
         return const <LrcLibSearchResult>[];
@@ -282,13 +291,9 @@ class LyricsService {
       throw const LyricsServiceException(
         'Перевищено час очікування відповіді від LRCLIB (8 с). Перевірте інтернет-з’єднання.',
       );
-    } on SocketException {
+    } on http.ClientException {
       throw const LyricsServiceException(
-        'Немає з’єднання з інтернетом. Перевірте мережу або імпортуйте локальний файл .LRC.',
-      );
-    } on HttpException {
-      throw const LyricsServiceException(
-        'Помилка мережі під час запиту до LRCLIB. Спробуйте ще раз пізніше.',
+        'Немає з’єднання з інтернетом або сервер недоступний. Перевірте мережу або імпортуйте локальний файл .LRC.',
       );
     } on FormatException {
       throw const LyricsServiceException(
@@ -301,7 +306,7 @@ class LyricsService {
         'Не вдалося виконати пошук текстів. Перевірте з’єднання з мережею.',
       );
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 }

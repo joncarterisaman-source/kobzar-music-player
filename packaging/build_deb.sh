@@ -105,12 +105,12 @@ Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
 Maintainer: ${MAINTAINER}
 Depends: libgtk-3-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-good, gstreamer1.0-alsa, libasound2 | libasound2t64, libstdc++6, libgcc-s1
-Recommends: gstreamer1.0-plugins-ugly, gstreamer1.0-libav
+Recommends: gstreamer1.0-plugins-ugly, gstreamer1.0-plugins-bad, gstreamer1.0-libav, xdg-desktop-portal
 Description: Кобзар — український музичний плеєр
  Кросплатформний музичний плеєр із вбудованою колекцією українських
  мелодій (тембри Бандура, Сопілка, Фортепіано), еквалайзером,
  візуалізатором звуку, текстами пісень, підтримкою власних файлів
- MP3/WAV/OGG/FLAC та експортом у формат WAV.
+ MP3/WAV/OGG/FLAC/M4A та експортом у формат WAV.
 EOF
 chmod 0644 "${PKG_ROOT}/DEBIAN/control"
 

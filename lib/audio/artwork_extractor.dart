@@ -1,5 +1,6 @@
-import 'dart:io';
 import 'dart:typed_data';
+
+import 'platform_io.dart';
 
 /// Максимальний обсяг заголовка файлу, який читаємо для пошуку обкладинки (4 МБ).
 const int kMaxArtworkScanBytes = 4 * 1024 * 1024;
@@ -13,30 +14,17 @@ const int kMinExtractedArtworkBytes = 32;
 /// Безпечно витягує вбудовану обкладинку з локального MP3 (ID3v2.3/2.4 `APIC`)
 /// або FLAC (`METADATA_BLOCK_PICTURE`, тип 6).
 ///
-/// Читає не більше перших 4 МБ файлу. У разі помилки чи пошкоджених даних
-/// повертає `null`.
-Future<Uint8List?> extractEmbeddedArtwork(String filePath) async {
-  try {
-    final file = File(filePath);
-    if (!await file.exists()) {
-      return null;
-    }
-    final raf = await file.open(mode: FileMode.read);
-    try {
-      final fileLen = await raf.length();
-      if (fileLen < 16) return null;
-      final readLen = fileLen < kMaxArtworkScanBytes
-          ? fileLen
-          : kMaxArtworkScanBytes;
-      final bytes = await raf.read(readLen);
-      return extractArtworkFromBytes(bytes);
-    } finally {
-      await raf.close();
-    }
-  } catch (_) {
-    return null;
-  }
+/// Читає не більше перших 4 МБ файлу. На Web (без `dart:io`) повертає `null`;
+/// використовуйте [extractArtworkFromBytes] із байтів, прочитаних через `file_picker`.
+Future<Uint8List?> extractEmbeddedArtworkFromFile(String filePath) async {
+  final bytes = await readLocalFilePrefix(filePath, kMaxArtworkScanBytes);
+  if (bytes == null) return null;
+  return extractArtworkFromBytes(bytes);
 }
+
+/// Псевдонім для зворотної сумісності з існуючими викликами.
+Future<Uint8List?> extractEmbeddedArtwork(String filePath) =>
+    extractEmbeddedArtworkFromFile(filePath);
 
 /// Pure-Dart екстрактор вбудованої обкладинки з байтів файлу (перші ~4 МБ).
 ///

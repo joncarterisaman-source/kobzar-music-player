@@ -1,4 +1,4 @@
-name: Build Kobzar (Linux, Android, Windows)
+name: Build Kobzar (Windows, Linux, Android, iPhone/iPad, macOS, Web)
 
 on:
   push:
@@ -8,16 +8,21 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
 env:
-  APP_VERSION: '1.2.0'
+  APP_VERSION: '1.3.0'
 
 jobs:
   test:
     name: Analyze & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,6 +49,7 @@ jobs:
     name: Build Linux (bundle + .deb)
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -99,9 +105,10 @@ jobs:
           if-no-files-found: error
 
   build-android:
-    name: Build Android (.apk)
+    name: Build Android (fat + arm64 APK)
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -121,28 +128,32 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Android release APK
-        # Увага: поки не налаштовано production keystore у android/app/build.gradle.kts,
-        # збірка підписується debug-ключем (призначено для ручного встановлення, не для Google Play).
+      - name: Build Android universal release APK
+        # Примітка: поки не додано production keystore, збірка підписується debug-ключем.
         run: flutter build apk --release
 
-      - name: Stage APK artifact
+      - name: Build Android split-per-abi APK (lighter arm64 download)
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Stage APK artifacts
         run: |
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/kobzar-${APP_VERSION}-android.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/kobzar-${APP_VERSION}-android-universal.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/kobzar-${APP_VERSION}-android-arm64.apk"
           ls -lh dist/
 
-      - name: Upload Android APK artifact
+      - name: Upload Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kobzar-android-apk
-          path: dist/kobzar-*-android.apk
+          path: dist/kobzar-*-android-*.apk
           if-no-files-found: error
 
   build-windows:
-    name: Build Windows (zip + optional Inno Setup)
+    name: Build Windows (zip + Inno Setup .exe)
     needs: test
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -169,7 +180,7 @@ jobs:
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist/kobzar-${{ env.APP_VERSION }}-windows-x64.zip" -Force
           Get-ChildItem dist
 
-      - name: Check or install Inno Setup (optional)
+      - name: Check or install Inno Setup
         id: innosetup
         shell: pwsh
         continue-on-error: true
@@ -212,9 +223,11 @@ jobs:
           if-no-files-found: error
 
   build-ios:
-    name: Build iOS (unsigned .ipa for iPhone)
+    name: Build iPhone & iPad (unsigned .ipa)
     needs: test
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 30
+    continue-on-error: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -225,6 +238,9 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Enable Swift Package Manager
+        run: flutter config --enable-swift-package-manager
+
       - name: Show Xcode and Flutter versions
         run: |
           xcodebuild -version
@@ -233,14 +249,14 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build iOS release (no codesign)
+      - name: Build iOS release (Universal iPhone + iPad, no codesign)
         run: flutter build ios --release --no-codesign
 
       - name: Package unsigned IPA
         run: |
           mkdir -p dist Payload
           cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
-          zip -rq "dist/kobzar-${APP_VERSION}-ios-unsigned.ipa" Payload
+          zip -rq "dist/kobzar-${APP_VERSION}-ios-iphone-ipad-unsigned.ipa" Payload
           rm -rf Payload
           ls -lh dist/
 
@@ -248,18 +264,93 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kobzar-ios-ipa
-          path: dist/kobzar-*-ios-unsigned.ipa
+          path: dist/kobzar-*-ios-*.ipa
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (app .zip)
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Enable macOS desktop and SwiftPM
+        run: |
+          flutter config --enable-macos-desktop
+          flutter config --enable-swift-package-manager
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build macOS release
+        run: flutter build macos --release
+
+      - name: Package macOS ZIP
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent build/macos/Build/Products/Release/*.app "dist/kobzar-${APP_VERSION}-macos-unsigned.zip"
+          ls -lh dist/
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kobzar-macos
+          path: dist/kobzar-*-macos-*.zip
+          if-no-files-found: error
+
+  build-web:
+    name: Build Web / PWA
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Web release
+        run: flutter build web --release
+
+      - name: Package Web ZIP
+        run: |
+          mkdir -p dist
+          (cd build/web && zip -rq "../../dist/kobzar-${APP_VERSION}-web-pwa.zip" .)
+          ls -lh dist/
+
+      - name: Upload Web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kobzar-web-pwa
+          path: dist/kobzar-*-web-pwa.zip
           if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-android, build-windows, build-ios]
+    if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.test.result == 'success'
+    needs: [build-linux, build-android, build-windows, build-ios, build-macos, build-web]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - name: Download all build artifacts
+      - name: Download all available build artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -275,24 +366,23 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: "Кобзар ${{ github.ref_name }} — Linux, Android, Windows, iPhone"
+          name: "Кобзар ${{ github.ref_name }} — Windows, Linux, Android, iPhone, iPad, macOS, Web"
           draft: false
           prerelease: false
           generate_release_notes: true
           body: |
-            Кросплатформний український музичний плеєр **«Кобзар»** (Flutter 3.50 / pure-Dart DSP).
+            Кросплатформний український музичний плеєр **«Кобзар»** (Flutter 3.50 / pure-Dart DSP, ліцензія MIT).
 
             ### Файли для завантаження
-            - **iPhone / iPad (iOS 15+, оптимізовано під iPhone 11):** `kobzar-*-ios-unsigned.ipa` *(непідписаний IPA — встановлюється безкоштовно через **Sideloadly**, **AltStore** або підписується в Xcode)*
-            - **Android (APK):** `kobzar-*-android.apk` (debug-підпис для ручного встановлення)
-            - **Windows (installer):** `Kobzar-Setup-*.exe`
+            - **Windows (інсталятор):** `Kobzar-Setup-*.exe`
             - **Windows (portable):** `kobzar-*-windows-x64.zip`
             - **Linux (Ubuntu/Debian):** `kobzar_*.deb` (`sudo apt install ./kobzar_*.deb`)
             - **Linux (portable):** `kobzar-*-linux-x64.tar.gz`
+            - **Android (легкий ARM64):** `kobzar-*-android-arm64.apk`
+            - **Android (універсальний):** `kobzar-*-android-universal.apk`
+            - **iPhone & iPad (Universal iOS 15+, iPhone 11 + iPad Split View):** `kobzar-*-ios-iphone-ipad-unsigned.ipa` *(непідписаний IPA → Sideloadly / AltStore / Xcode)*
+            - **macOS:** `kobzar-*-macos-unsigned.zip`
+            - **Web / PWA (будь-який браузер, включно з Safari на iPhone/iPad):** `kobzar-*-web-pwa.zip`
             - **Контрольні суми:** `SHA256SUMS.txt`
-
-            ### Перевірки якості
-            - `flutter analyze`: 0 помилок / 0 попереджень
-            - `flutter test`: 33/33 тестів пройдено (включно з iPhone 11 `414×896`, Dynamic Type `1.5×`, landscape `896×414`)
           files: |
             release-assets/*
